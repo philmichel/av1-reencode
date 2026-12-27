@@ -1,0 +1,493 @@
+"""One file from start to finish: copy, choose CRF, encode, mux, verify. Never changes the original."""
+import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, math, os, re, shutil, struct, subprocess, sys, tempfile, threading, time
+from fractions import Fraction
+import media as M, swap
+
+RULES = 1   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
+RULES_FROM = 1   # the publisher still takes results that were made by these rules
+
+
+class Watch:
+    """What this job is doing right now and how long each step took. Only for people to look at, nothing depends on it."""
+    def __init__(self):
+        self.facts, self.times, self.now_, self.n, self.folder = {}, {}, None, 0, None
+
+    def step(self, name, frames=0, detail=None):
+        t = time.time(); old = self.now_
+        if old:
+            self.times[old["step"]] = round(self.times.get(old["step"], 0) + t - old["since"], 1)
+        self.n += 1; self.now_ = name and dict(step=name, since=t, frames=frames, detail=detail, file=f"{self.folder}/progress-{self.n}")
+
+    def tell(self, frames):
+        """For a step that counts by itself."""
+        self.now_["done"] = frames
+
+    def flags(self):
+        """For the ffmpeg command that does this step."""
+        return ("-progress", "file:" + self.now_["file"], "-stats_period", "5")
+
+    def now(self):
+        """share = part of the step that is done, None if nobody knows"""
+        x = self.now_
+        if not x:
+            return dict(step=None, since=None, share=None, detail=None)
+        share = 0.0 if x["frames"] else None
+        if x["frames"] and "done" in x:
+            share = min(1.0, round(x["done"] / x["frames"], 4))
+        with contextlib.suppress(OSError):   # the tool has not started yet, or the step just ended
+            if x["frames"] and "done" not in x:
+                with open(x["file"], "rb") as f:
+                    f.seek(max(0, os.fstat(f.fileno()).st_size - 2000)); n = re.findall(rb"frame=\s*(\d+)", f.read())
+                share = min(1.0, round(int(n[-1]) / x["frames"], 4)) if n else 0.0
+        return dict(step=x["step"], since=x["since"], share=share, detail=x["detail"])
+
+
+@dataclasses.dataclass
+class Rules:
+    score: float = 65      # average SSIMULACRA2
+    score_min: float = 60  # worst sample
+    saving: float = 0.30
+    crf_max: int = 36
+    crf_min: int = 18
+    min_size: int = 100_000_000
+    simple: bool = False   # only plain MP4 files with H.264 and one AAC track
+
+
+def copy_hashed(src, dst):
+    h = hashlib.sha256()
+    with open(src, "rb") as f, open(dst, "xb") as o:
+        while b := f.read(8 << 20):
+            h.update(b); o.write(b)
+    return h.hexdigest()
+
+
+def store(out, to, sha):
+    """Copy a result to other storage. It gets its name only when it is complete and was read back."""
+    part = to + ".part"
+    with open(out, "rb") as f, open(part, "xb") as g:   # from here on the part is ours
+        try:
+            shutil.copyfileobj(f, g, 8 << 20); g.flush(); os.fsync(g.fileno())
+        except BaseException:
+            os.unlink(part); raise
+    try:
+        if swap.sha256(part, drop_cache=True) != sha:
+            raise RuntimeError("the stored copy differs, check storage and network")
+        os.link(part, to)
+    finally:
+        os.unlink(part)
+    swap._sync_dir(os.path.dirname(os.path.abspath(to)))
+
+
+def spots(dur, n, length, shift):
+    """n sample starts spread over the file, away from the first and last 3 %. shift moves the grid so the final check sees other scenes."""
+    a, b = dur * .03, dur * .97 - length
+    return [a + (b - a) * (i + shift) / n for i in range(n)]
+
+
+def search(src, v, t, rules, work, log, watch):
+    length = 8.0
+    if t["dur"] < 60:
+        raise M.Skip("shorter than a minute")
+    n = 4 if t["dur"] < 600 else 6 if t["dur"] < 2400 else 8
+    frames = round(length * float(t["fps"]))
+    at = spots(t["dur"], n, length, .25)
+    rate = t["video_bytes"] / t["packets"]
+    seen = {}
+
+    def sample(crf, k):
+        o = f"{work}/s{k}-{crf}.ivf"
+        M.encode(src, v, t["fps"], crf, o, seek=at[k], frames=frames)
+        r = M.score_at(src, o, v, at[k], frames, work), os.path.getsize(o); os.unlink(o)
+        return r
+
+    def trial(crf):
+        watch.step("search", detail=f"crf {crf}")
+        one = lambda k: sample(crf, k)
+        x = [one(k) for k in range(n)] if v["width"] * v["height"] > 4e6 else M.together(one, range(n)); s = [q[0] for q in x]   # a 4K encoder alone needs 6 to 8 GB
+        r = dict(avg=sum(s) / n, low=min(s), ratio=sum(q[1] for q in x) / (rate * frames * n))
+        log(f"crf {crf}: average {r['avg']:.1f}, worst {r['low']:.1f}, video size {r['ratio']:.0%}")
+        return r
+
+    return find_crf(trial, rules)
+
+
+def find_crf(trial, rules):
+    """Highest CRF that keeps the wanted score, or one so close to the limit that another round is not worth it. Never returns a CRF that was not tried and good."""
+    margin = lambda r: min(r["avg"] - rules.score, r["low"] - rules.score_min)
+    lo, hi, seen, c = rules.crf_min - 1, rules.crf_max + 1, {}, rules.crf_max   # lo is good, hi is not
+    while hi - lo > 1:
+        r = seen[c] = trial(c); m = margin(r)
+        if m >= 0:
+            lo = c
+            if m < .7:
+                break
+        else:
+            hi = c
+            if r["ratio"] > 1 - rules.saving:
+                raise M.Skip(f"would save too little (crf {c} already needs {r['ratio']:.0%} and is not good enough)")
+        if len(seen) > 1:
+            x, y = sorted(seen, key=lambda q: abs(margin(seen[q])))[:2]
+            slope = (margin(seen[x]) - margin(seen[y])) / (y - x); slope = min(4, max(.3, slope)); near = x
+        else:
+            slope, near = 1.2, c
+        c = min(hi - 1, max(lo + 1, math.floor(near + (margin(seen[near]) - .3) / slope)))
+    if lo < rules.crf_min:
+        raise M.Skip("needs a lower CRF than allowed")
+    if seen[lo]["ratio"] > 1 - rules.saving:
+        raise M.Skip(f"would save too little ({seen[lo]['ratio']:.0%} at crf {lo})")
+    return lo, seen[lo]
+
+
+def shown(path):
+    """(time base, timestamp of every decoded frame) from a framecrc file."""
+    tb, rows = None, []
+    with open(path) as f:
+        for l in f:
+            if l.startswith("#tb 0:"):
+                tb = Fraction(l.split(":")[1].strip())
+            elif l[0] != "#" and l.split(",")[0].strip() == "0":
+                rows.append(int(l.split(",")[2]))
+    return tb, rows
+
+
+def mux(src, p, v, a, sub, tb, pts, hold, ivf, out, target):
+    """Everything stays on the original's clock (copyts) and is moved to zero in one step, so picture and sound cannot drift apart."""
+    first = pts[0]; base = min([float(first * tb)] + [float(x["start_time"]) for x in a if x.get("start_time")])   # the silent lead-in of AAC lies before the start time and stays hidden
+    c = ["-v", "error", "-y", "-copyts"]
+    r = M.rotation(v)
+    if r:
+        c += ["-display_rotation:v:0", str(r if r <= 180 else r - 360)]
+    c += ["-itsoffset", f"{float(first * tb):.6f}", "-i", M.u(ivf), "-i", M.u(src)]
+    copied, args = [], ["-map", "0:v:0"]
+    allowed = M.MP4_AUDIO if target == "mp4" else M.MKV_AUDIO
+    for i, s in enumerate(a):
+        args += ["-map", f"1:{s['index']}"]
+        if s["codec_name"] in allowed:
+            args += [f"-c:a:{i}", "copy"]; copied.append(i)
+        else:
+            ch = s["channels"]; hz = int(s["sample_rate"]); rate = hz if hz in (32000, 44100, 48000) else 48000
+            br = 96 if ch == 1 else 192 if ch == 2 else 64 * ch
+            args += [f"-c:a:{i}", "aac", f"-b:a:{i}", f"{br}k", f"-ar:a:{i}", str(rate), f"-filter:a:{i}", fill(base, hz) + f",aresample={rate}"]
+    for i, s in enumerate(sub):
+        args += ["-map", f"1:{s['index']}", f"-c:s:{i}", "copy"]
+    ch = p.get("chapters", [])
+    if ch:   # ffmpeg would leave them on the old clock
+        esc = lambda x: re.sub(r"([=;#\\\n])", r"\\\1", x)
+        with open(out + ".chapters", "w") as f:
+            f.write(";FFMETADATA1\n" + "".join(f"[CHAPTER]\nTIMEBASE=1/1000000\nSTART={round(max(0, float(x['start_time']) - base) * 1e6)}\nEND={round(max(0, float(x['end_time']) - base) * 1e6)}\ntitle={esc(x.get('tags', {}).get('title', ''))}\n" for x in ch))
+        c += ["-f", "ffmetadata", "-i", M.u(out + ".chapters")]
+    c += args + ["-c:v", "copy", "-bsf:v", f"setts=duration=if(eq(N\\,{len(pts) - 1})\\,{hold:.6f}/TB\\,DURATION)", "-map_metadata", "1", "-map_chapters", "2" if ch else "-1"]
+    for s, o in [(v, "v:0")] + [(s, f"a:{i}") for i, s in enumerate(a)] + [(s, f"s:{i}") for i, s in enumerate(sub)]:
+        for k in ("language", "title"):
+            if s.get("tags", {}).get(k):
+                c += [f"-metadata:s:{o}", f"{k}={s['tags'][k]}"]
+    if p["format"].get("tags", {}).get("creation_time"):
+        c += ["-metadata", "creation_time=" + p["format"]["tags"]["creation_time"]]
+    if M.sar(v) != 1:
+        d = Fraction(v["width"], v["height"]) * M.sar(v); c += ["-aspect:v:0", f"{d.numerator}:{d.denominator}"]
+    if target == "mp4":
+        f = tb.denominator; c += ["-video_track_timescale", str(f * math.ceil(10000 / f)), "-movflags", "+faststart", "-f", "mp4"]
+    else:
+        c += ["-f", "matroska"]
+    r = M.run([M.FF + "ffmpeg", *c, "-output_ts_offset", f"{-base:.6f}", M.u(out)], 3600)
+    if ch:
+        os.unlink(out + ".chapters")
+    if r.stderr.strip():
+        raise M.Failed("mux: " + r.stderr)
+    return copied
+
+
+def copied_packets(path, kind, i):
+    """(time, length, hash) of every packet as it would be copied, on the file's own clock."""
+    r = M.run([M.FF + "ffmpeg", "-v", "error", "-copyts", "-i", M.u(path), "-map", f"0:{kind}:{i}", "-c", "copy", "-f", "framemd5", "-"], 1800)
+    tb, x = 1, []
+    for l in r.stdout.splitlines():
+        if l.startswith("#tb"):
+            tb = Fraction(l.split(":")[1].strip())
+        elif l and l[0] != "#":
+            q = l.split(","); x.append((float(int(q[2]) * tb), float(int(q[3]) * tb), int(q[4]), q[5].strip()))
+    return x
+
+
+def loudness(path, i):
+    e = M.run([M.FF + "ffmpeg", "-hide_banner", "-nostats", "-i", M.u(path), "-map", f"0:a:{i}", "-af", "volumedetect", "-f", "null", "-"], 3600).stderr
+    m = re.search(r"mean_volume: (-?[\d.]+)", e); n = re.search(r"n_samples: (\d+)", e)
+    return float(m[1]) if m else -99.0, int(n[1]) if n else 0
+
+
+STEP = 40   # 5 ms at 8 kHz
+
+
+def fill(start, hz):
+    """Put every sample at its own time, silence in gaps. Has to run at the track's own rate: together with a rate change ffmpeg misplaces the sound by up to 40 ms."""
+    return f"aresample={hz}:async=1:first_pts={round(start * hz)}"
+
+
+def envelope(path, i, hz, start, channels):
+    """Loudness every 5 ms, on the file's own clock from start on, gaps filled with silence. All channels count on their own, mixed together they could cancel each other out."""
+    c = ["nice", "-n", "15", M.FF + "ffmpeg", "-v", "error", "-copyts", "-i", M.u(path), "-map", f"0:a:{i}", "-af", fill(start, hz) + ",aresample=8000", "-ac", str(channels), "-f", "s16le", "-"]
+    out, n = [], STEP * channels
+    with subprocess.Popen(c, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+        limit = threading.Timer(3600, p.kill); limit.start()
+        try:
+            while b := p.stdout.read(n * 2 * 2000):
+                x = array.array("h", b[:len(b) // 2 * 2]); out += [sum(map(abs, x[k:k + n])) / channels for k in range(0, len(x) - n + 1, n)]
+        finally:
+            limit.cancel()
+    M.usable("ffmpeg", p.returncode)
+    if p.returncode < 0:
+        raise RuntimeError(f"ffmpeg was killed with signal {-p.returncode}")
+    if p.returncode:
+        raise M.Failed("sound cannot be decoded")
+    return out
+
+
+def sound_shift(a, b):
+    """Slide the new loudness curve over the old one at twelve places. Returns (largest shift in seconds, worst match, places with usable sound)."""
+    n, reach, places = 4000, 60, []
+    m = min(len(a), len(b))
+    n = min(n, max(0, m - 2 * reach) // 2)
+    if n < 200:
+        return 0.0, 1.0, 0
+    for k in range(12):
+        p = reach + (m - n - 2 * reach) * k // 11
+        x = a[p:p + n]; mx = sum(x) / n; x = [q - mx for q in x]; vx = sum(q * q for q in x)
+        if vx < n * (STEP * 20) ** 2:   # near silence or a constant tone says nothing about time
+            continue
+        best = (-2.0, 0)
+        for lag in range(-reach, reach + 1):
+            y = b[p + lag:p + lag + n]; my = sum(y) / n; vy = sum(q * q for q in y) - n * my * my
+            if vy > 0:
+                best = max(best, (sum(q * r for q, r in zip(x, y)) / math.sqrt(vx * vy), -abs(lag)))
+        places.append(best)
+    return max((-q[1] * STEP / 8000 for q in places), default=0.0), min((q[0] for q in places), default=1.0), len(places)
+
+
+def packets(path, kind, i):
+    """Sorted (time, duration) of every packet that has a time."""
+    r = M.run([M.FF + "ffprobe", "-v", "error", "-select_streams", f"{kind}:{i}", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", M.u(path)], 1800)
+    x = [l.split(",") for l in r.stdout.splitlines() if l and not l.startswith("N/A")]
+    return sorted((float(q[0]), float(q[1]) if len(q) > 1 and q[1] not in ("N/A", "") else 0.0) for q in x)
+
+
+DIP = 28   # dB. Real encodes stay above 31, glitches are between 9 and 27
+
+
+def worst_frame(path, frames):
+    """The lowest PSNR of any single frame, in brightness or in one of the two colours. Finds a flash of wrong brightness or colour that averages and SSIM-like scores miss."""
+    with open(path) as g:
+        rows = [[min(60, float(l.split(f" psnr_{c}:")[1].split()[0])) for c in ("y", "u", "v")] for l in g]
+    if len(rows) != frames:
+        raise M.Failed("full comparison incomplete")
+    return min(map(min, rows))
+
+
+def compare(src, out, v, work, frames, progress=()):
+    """VMAF and PSNR of the whole video. The filter graph opens the videos itself and takes a frame when it needs one. As normal inputs one video can get thousands of frames ahead, all kept in memory."""
+    # no threads inside libvmaf: its pool corrupts memory now and then (seen with 3.0 on pictures up to 512 wide)
+    video = lambda p: f"movie={p}:s=V:dec_threads={M.LP},"
+    g = (f"{video(out)}settb=AVTB,setpts=N/25/TB,format=yuv420p10le[d];{video(src)}settb=AVTB,setpts=N/25/TB,{M.picture_filter(v)},split[r][r2];"
+         f"[d][r]libvmaf=model=version={'vmaf_4k_v0.6.1' if v['width'] >= 2560 else 'vmaf_v0.6.1'}:n_threads=0:n_subsample=6:log_fmt=json:log_path={work}/v.json[o];[o][r2]psnr=stats_file={work}/psnr.txt")
+    M.run([M.FF + "ffmpeg", "-v", "error", *progress, "-filter_complex", g, "-f", "null", "-"], 3600 + frames)
+
+
+def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch):
+    """Every check must pass. src is the hashed local copy of the original."""
+    frames = len(pts)
+
+    def need(ok, why):
+        if not ok:
+            raise M.Failed(why)
+    q = M.probe(out); nv, pic, na, ns, other = M.kinds(q)
+    need(len(nv) == 1 and not pic and nv[0]["codec_name"] == "av1", "no AV1 track in the result")
+    n = nv[0]
+    need(len(na) == len(a) and len(ns) == len(sub), "a track is missing")
+    need((n["width"], n["height"]) == (v["width"], v["height"]), "picture size changed")
+    need(abs(M.sar(n) / M.sar(v) - 1) < .002, f"picture shape changed: {M.sar(v)} to {M.sar(n)}")
+    need(M.rotation(n) == M.rotation(v), f"rotation changed: {M.rotation(v)} to {M.rotation(n)}")
+    full = v.get("color_range") == "pc" or v["pix_fmt"] == "yuvj420p"
+    need((n.get("color_range") == "pc") == full, "colour range changed")
+    for k, table in (("color_space", M.CM), ("color_primaries", M.CP), ("color_transfer", M.CT)):
+        need(table.get(n.get(k), 2) == table.get(v.get(k), 2), f"{k} changed: {v.get(k)} to {n.get(k)}")
+    op = packets(out, "v", 0); ov = [x[0] for x in op]
+    need(len(ov) == frames, f"frame count: {len(ov)} instead of {frames}")
+    need(max(abs((x - ov[0]) - float((y - pts[0]) * tb)) for x, y in zip(ov, pts)) < .002, "frame times changed")
+    need(abs(op[-1][1] - t["hold"]) < .002, f"the last picture stays for {op[-1][1]:.3f} instead of {t['hold']:.3f} s")
+    shift = ov[0] - float(pts[0] * tb)   # new clock minus old clock
+    c1, c2 = p.get("chapters", []), q.get("chapters", [])
+    need(len(c1) == len(c2) and all(abs(float(y["start_time"]) - max(0, float(x["start_time"]) + shift)) < .05 and x.get("tags", {}).get("title", "") == y.get("tags", {}).get("title", "") for x, y in zip(c1, c2)), "chapters changed")
+    for i, s in enumerate(sub):
+        x, y = ([z for z in copied_packets(f, "s", i) if z[2] > (2 if s["codec_name"] == "mov_text" else 0)] for f in (src, out))   # MP4 fills the time between two lines with empty ones
+        need(M.marks(s) == M.marks(ns[i]), "language or flags of the subtitles changed")
+        need(len(x) == len(y) and all(k[3] == g[3] and abs(g[0] - k[0] - shift) < .005 and abs(g[1] - k[1]) < .005 for k, g in zip(x, y)), "subtitles changed")
+    for i, s in enumerate(a):
+        x, y = packets(src, "a", i), packets(out, "a", i)
+        need(bool(x) and bool(y), "an audio track is empty")
+        need(na[i].get("channels") == s["channels"], f"{s['channels']} sound channels became {na[i].get('channels')}")
+        ea, eb = envelope(src, i, int(s["sample_rate"]), -shift, s["channels"]), envelope(out, i, int(na[i]["sample_rate"]), 0, s["channels"])
+        if i in copied:
+            if not src.lower().endswith(".ts"):
+                h1, h2 = ([y[3] for y in copied_packets(z, "a", i)] for z in (src, out))
+                if s["codec_name"] in ("ac3", "eac3", "mp3", "mp2") and h1[1:] == h2:   # a cut-off first piece that no player can use
+                    h1, x = h1[1:], x[1:]
+                need(h1 == h2, "copied audio differs")
+            need(abs(y[0][0] - x[0][0] - shift) < .025, f"audio offset changed by {y[0][0] - x[0][0] - shift:.3f} s")
+            need(abs(sum(y[-1]) - sum(x[-1]) - shift) < .12, f"audio end moved by {sum(y[-1]) - sum(x[-1]) - shift:.3f} s")
+        else:
+            l1, l2 = loudness(src, i), loudness(out, i); need(abs(l1[0] - l2[0]) < 1.0, f"loudness changed: {l1[0]} to {l2[0]} dB")
+            need(abs(y[0][0]) < .05, f"audio starts at {y[0][0]:.3f} s")   # filled with silence from the start
+            need(abs(len(ea) - len(eb)) * STEP / 8000 < .1, f"audio length changed: {len(ea) * STEP / 8000:.2f} to {len(eb) * STEP / 8000:.2f} s")
+        far, match, places = sound_shift(ea, eb)
+        same = i in copied and not src.lower().endswith(".ts")   # then every packet was compared already
+        need(places or same or loudness(src, i)[0] < -50, "the sound has nothing to compare it by")
+        need(far <= .015 and match >= .8, f"the sound does not line up: {far * 1000:.0f} ms, match {match:.2f}")
+        need(M.marks(s)[0] == M.marks(na[i])[0], "audio language changed")
+    fresh = [y for i in range(len(a)) if i not in copied or src.lower().endswith(".ts") for y in ("-map", f"0:a:{i}")]   # copied sound is identical, its flaws included
+    fresh += ["-f", "null", "-"] if fresh else []
+    crc = f"{work}/check.crc"; watch.step("play", frames)
+    r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
+    need(not r.stderr.strip(), "playback errors: " + r.stderr); need(len(shown(crc)[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
+    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
+    need(saved >= rules.saving, f"saves only {saved:.0%}")
+    k = 4 if t["dur"] < 600 else 6 if t["dur"] < 2400 else 8
+    pick = sorted({min(frames - 1, int(frames * (.03 + .94 * (i + .75) / k)) + round(j * float(t["fps"]))) for i in range(k) for j in (0, 1.4, 2.8, 4.2, 5.6, 7)})
+    watch.step("compare", frames); compare(src, out, v, work, frames, watch.flags()); watch.step("score")
+    M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
+    f = [x["metrics"]["vmaf"] for x in json.load(open(f"{work}/v.json"))["frames"]]; os.unlink(f"{work}/v.json")
+    need(len(f) >= frames // 6, "full comparison incomplete")
+    dip = worst_frame(f"{work}/psnr.txt", frames); os.unlink(f"{work}/psnr.txt")
+    need(dip >= DIP, f"broken frames: PSNR down to {dip:.0f} dB")
+    need(len(os.listdir(f"{work}/r")) == len(os.listdir(f"{work}/d")) == len(pick), "could not read the frames to compare")
+    one = M.together(lambda i: M.ssimu2(f"{work}/r/{i}.png", f"{work}/d/{i}.png"), range(1, len(pick) + 1))
+    shutil.rmtree(f"{work}/r"); shutil.rmtree(f"{work}/d")
+    s = [sum(one[i:i + 6]) / len(one[i:i + 6]) for i in range(0, len(one), 6)]
+    w = max(1, round(float(t["fps"]) / 6)); worst = min(sum(f[i:i + w]) / len(f[i:i + w]) for i in range(0, max(1, len(f) - w + 1)))
+    need(sum(f) / len(f) >= 80 and worst >= 45, f"a broken section: VMAF average {sum(f) / len(f):.0f}, worst second {worst:.0f}")
+    k = len(s)
+    log(f"final: average {sum(s) / k:.1f}, worst {min(s):.1f}, VMAF {sum(f) / len(f):.1f} (worst second {worst:.0f}), worst frame {dip:.0f} dB, saves {saved:.0%}")
+    return dict(score=round(sum(s) / k, 2), score_low=round(min(s), 2), vmaf=round(sum(f) / len(f), 2), vmaf_worst_second=round(worst, 1), frame_worst=round(dip, 1), saved=round(saved, 4), ok=sum(s) / k >= rules.score and min(s) >= rules.score_min)
+
+
+def sweep(workdir):
+    """Remove the work folders of runs that were killed. A running one holds its lock."""
+    for n in os.listdir(workdir):
+        if n.startswith("job-") and n.endswith(".lock"):
+            try:
+                fd = os.open(os.path.join(workdir, n), os.O_RDWR)
+            except FileNotFoundError:
+                continue
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(os.path.join(workdir, n[:-5]), ignore_errors=True)
+                os.unlink(os.path.join(workdir, n))
+            except (BlockingIOError, FileNotFoundError):
+                pass
+            finally:
+                os.close(fd)
+
+
+@contextlib.contextmanager
+def there(path):
+    """The original can be moved, deleted or exchanged at any time. Then that is the reason, no matter what the error says."""
+    try:
+        yield
+    except Exception as e:
+        try:
+            s = swap.fresh(path)
+        except (FileNotFoundError, NotADirectoryError):
+            s = None
+        if s is None:
+            raise M.Skip("the file is gone") from None
+        if isinstance(e, OSError) and e.errno == errno.ESTALE:
+            raise M.Skip("changed while it was being read") from None
+        raise
+
+
+def process(path, workdir, rules=None, log=print, keep=None, watch=None):
+    t0 = time.time(); watch = watch or Watch(); path = os.path.abspath(path); rules = rules or Rules()
+    try:
+        s = os.lstat(path)
+    except FileNotFoundError:
+        raise M.Skip("the file is gone") from None
+    if not os.path.isfile(path) or os.path.islink(path):
+        raise M.Skip("not a regular file")
+    if s.st_nlink != 1:
+        raise M.Skip("has other hard links")
+    if s.st_size < rules.min_size:
+        raise M.Skip("too small to be worth it")
+    with there(path):
+        ident = swap.identity(path); p = M.probe(path); watch.facts.update(M.facts(path, p), old_bytes=s.st_size, rules=RULES); v, a, sub, target = M.eligible(path, p)
+    if rules.simple and not M.simple(path, p):
+        raise M.Skip("not one of the simple files")
+    final = M.final_name(path, target)
+    if final != path and os.path.lexists(final):
+        raise M.Skip("a file with the new name already exists")
+    if shutil.disk_usage(workdir).free < 3 * s.st_size + 5e9:
+        raise RuntimeError("work disk too full")
+    sweep(workdir)
+    work = tempfile.mkdtemp(prefix="job-", dir=workdir); alive = os.open(work + ".lock", os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(alive, fcntl.LOCK_EX)
+    try:
+        watch.folder = work; watch.facts.update(M.versions()); watch.step("copy"); src = f"{work}/src{os.path.splitext(path)[1].lower()}"
+        with there(path):
+            sha = copy_hashed(path, src)
+            if swap.identity(path) != ident or os.path.getsize(src) != ident["size"]:
+                raise M.Skip("changed while it was being read")
+        watch.step("check"); t = M.timing(src, v); watch.step("check", t["packets"])
+        if src.endswith(".mkv") and M.linked_chapters(src):
+            raise M.Skip("linked or ordered chapters")
+        M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)
+        crf, _ = search(src, v, t, rules, work, log, watch)
+        for attempt in range(3):
+            ivf, crc, out = f"{work}/v.ivf", f"{work}/s.crc", f"{work}/out.{target}"
+            watch.step("encode", t["packets"], f"crf {crf}"); M.encode(src, v, t["fps"], crf, ivf, crc=crc, progress=watch.flags())
+            tb, pts = shown(crc); os.unlink(crc); lost = t["packets"] - len(pts)
+            if abs(lost) > max(3, t["packets"] // 1000):
+                raise M.Skip(f"stored and shown frames differ: {t['packets']} and {len(pts)}")
+            if any(y <= x for x, y in zip(pts, pts[1:])):
+                raise M.Skip("frame times that do not increase")
+            watch.step("verify"); copied = mux(src, p, v, a, sub, tb, pts, t["hold"], ivf, out, target); os.unlink(ivf)
+            new = swap.sha256(out)
+            r = verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch)
+            if r["ok"]:
+                break
+            if crf <= rules.crf_min or attempt == 2:
+                raise M.Failed("the finished file scored too low")
+            crf = max(rules.crf_min, crf - max(1, math.ceil(max(rules.score - r["score"], rules.score_min - r["score_low"]) / 1.3)))
+            log(f"trying again with crf {crf}")
+        if swap.sha256(src, drop_cache=True) != sha or swap.sha256(out, drop_cache=True) != new:
+            raise RuntimeError("a local file changed by itself, check this machine's disk and memory")
+        r.update(crf=crf, attempts=attempt + 1, frames=len(pts), lost=lost, old_bytes=s.st_size, new_bytes=os.path.getsize(out), sha_old=sha, sha_new=new, seconds=round(time.time() - t0), final=final)
+        if keep:
+            watch.step("store"); store(out, keep, new)
+        return r
+    finally:
+        watch.step(None); shutil.rmtree(work); os.unlink(work + ".lock"); os.close(alive)
+
+
+def scrub(text, path):
+    """File names stay out of the output, which usually ends up in a central log. The state folder has them. Only then is a long text cut, half a name would not be found any more."""
+    path = os.path.abspath(path); top = "/".join(path.split("/")[:3]); names = {path, os.path.dirname(path), os.path.basename(path), os.path.splitext(os.path.basename(path))[0]}
+    ways = lambda x: {x, os.fsencode(x).decode(errors="replace"), ascii(x)[1:-1], repr(x)[1:-1]}   # the ways tools and Python write unusual letters
+    for x in sorted(set().union(*map(ways, names)), key=len, reverse=True):
+        text = text.replace(x, "<file>") if len(x) > 1 else text
+    for x in ways(top) | {"<file>/"}:   # a tool cut the name itself
+        text = re.sub(re.escape(x) + r"[^\n]*", "<file>", text)
+    text = " ".join(text.split())
+    return text if len(text) <= 600 else text[:150] + " ... " + text[-440:]
+
+
+def main():
+    A = argparse.ArgumentParser(description=__doc__)
+    A.add_argument("file"); A.add_argument("--work", required=True, help="scratch folder on a local disk"); A.add_argument("--keep", help="save the result here")
+    x = A.parse_args(); path = os.path.abspath(x.file); ident = hashlib.sha256(os.fsencode(path)).hexdigest()[:12]; code = 0
+    try:
+        r = dict(result="good", **process(path, x.work, None, lambda m: print(ident, scrub(str(m), path), file=sys.stderr, flush=True), x.keep)); r.pop("final")
+    except (M.Skip, M.Failed) as e:
+        r, code = dict(result=type(e).__name__.lower(), reason=str(e)), 3
+    except Exception as e:
+        r, code = dict(result="error", reason=swap._why(e)), 1
+    print(json.dumps({"id": ident, **{k: scrub(v, path) if isinstance(v, str) else v for k, v in r.items()}})); return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

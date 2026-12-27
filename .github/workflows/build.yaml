@@ -1,0 +1,93 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      all_videos:
+        description: Run every video test, takes more than an hour
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '*.py'
+      - tests/**
+      - Dockerfile
+      - .dockerignore
+      - requirements.txt
+      - .github/workflows/build.yaml
+  push:
+    branches: [main]
+    paths: *paths
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  image:
+    name: Build, test and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image with the tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: test
+          load: true
+          provenance: false
+          tags: av1-reencode:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Test the swap
+        run: docker run --rm av1-reencode:test tests/run.sh swap
+
+      - name: Test the queue
+        run: docker run --rm av1-reencode:test tests/run.sh queue
+
+      - name: Test the swap on NFS
+        run: docker run --rm --privileged -u 0 -v /srv/x -e RESTART=3 -e SHARDS=4 av1-reencode:test tests/nfs/run.sh
+
+      # a few of each kind. The complete set belongs to every change of the tools or the encoding, see AGENTS.md
+      - name: Test whole videos
+        env:
+          ONLY: ${{ !inputs.all_videos && 'plain.mp4|old.wmv|two-subs|chapters-two|second-track-late|size-changes.mkv|audio shifted|green second' || '' }}
+        run: docker run --rm -e ONLY -e PARALLEL=2 av1-reencode:test tests/run.sh media
+
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # the same builder still has every layer of the tested image
+      - name: Publish the image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runtime
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/philmichel/av1-reencode:latest
+            ghcr.io/philmichel/av1-reencode:${{ github.sha }}

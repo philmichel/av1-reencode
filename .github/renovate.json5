@@ -1,0 +1,49 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['github>philmichel/renovate-config'],
+  customManagers: [
+    {
+      customType: 'regex',
+      description: 'Tools built from source in the Dockerfile, tag and commit',
+      managerFilePatterns: ['/(^|/)Dockerfile$/'],
+      matchStrings: [
+        'ADD --checksum=(?<currentDigest>[0-9a-f]{40}) https://github\\.com/(?<depName>[^/\\s]+/[^/\\s]+?)\\.git#(?<currentValue>\\S+)',
+      ],
+      datasourceTemplate: 'github-tags',
+      versioningTemplate: 'regex:^[nv]?(?<major>\\d+)\\.(?<minor>\\d+)(\\.(?<patch>\\d+))?$',
+    },
+  ],
+  packageRules: [
+    {
+      description: 'Tools built from source change the results: never merged without a look at them',
+      matchManagers: ['custom.regex'],
+      automerge: false,
+    },
+    {
+      description: 'Auto-merge the base image once every test has passed',
+      matchDatasources: ['docker'],
+      matchUpdateTypes: ['digest', 'patch', 'minor'],
+      automerge: true,
+      automergeType: 'pr',
+      platformAutomerge: false,
+      ignoreTests: false,
+    },
+    {
+      description: 'Both parts of psycopg need the same version',
+      groupName: 'psycopg',
+      matchPackageNames: ['psycopg', 'psycopg-binary'],
+      matchUpdateTypes: ['patch', 'minor'],
+      automerge: true,
+      automergeType: 'pr',
+      platformAutomerge: false,
+      ignoreTests: false,
+    },
+    {
+      description: 'Auto-merge GitHub Actions through PRs, after the checks',
+      matchManagers: ['github-actions'],
+      automergeType: 'pr',
+      platformAutomerge: false,
+      ignoreTests: false,
+    },
+  ],
+}
