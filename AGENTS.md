@@ -105,6 +105,7 @@ SSIMULACRA2 is known to be too generous in dark scenes. Material with many of th
 - Linux refuses a second name for a write-protected file of another user. Hence the publisher runs as the owner of the files.
 - When an NFS server crashes right after a link, rename or unlink, the client asks again and gets "exists" or "not found" for something that worked. Look at the result, never trust that answer. `unanswered()` in `test_swap.py` loses the answer of every call in turn.
 - On NFS a read of a file that another client deleted can end in ESTALE or simply go on. Ganesha, which the tests use, goes on. The kernel server was not tested. `fleet.again()` handles both.
+- With Linux 6.19 to 7.0 as the client, every open of a folder on Ganesha fails with "Remote I/O error". It asks for a directory delegation, gets an error and passes it on (fixed in 7.1). For the tests write `N` to `/sys/module/nfsv4/parameters/directory_delegations`, the workflow does it. A kernel like that is a bad choice for workers and publisher too, unless the server is known to work with it.
 
 ## Tools and image
 
@@ -115,7 +116,7 @@ The `Dockerfile` is the only place that says which tools are used. It builds ffm
 - Everything else (base image, psycopg, GitHub Actions) Renovate merges once all tests have passed. Nothing gets deployed by that.
 - The image is amd64 only and runs as any user. It writes only to `--work` and to the staging folder.
 
-GitHub Actions (`build.yaml`) builds the `test` stage, runs the tests in it, only a selection of the `media` group, and publishes `runtime` from `main` as `ghcr.io/philmichel/av1-reencode`, tagged `latest` and with the commit. Deployments pin the digest.
+GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group, and publishes `runtime` from `main` as `ghcr.io/philmichel/av1-reencode`, tagged `latest` and with the commit. Deployments pin the digest.
 
 | Variable | Meaning |
 | --- | --- |
