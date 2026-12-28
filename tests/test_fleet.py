@@ -19,7 +19,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
     if b[:4] == b"SKIP": raise M.Skip(f"cannot use {path}")
     if b[:4] == b"FAIL": raise M.Failed("the finished file scored too low")
     if b[:4] == b"BOOM": raise RuntimeError(f"{path}: disk trouble")
-    n = new_of(b); o = f"{work}/{os.getpid()}"; open(o, "wb").write(n); sha = hashlib.sha256(n).hexdigest(); job.store(o, keep, sha); os.unlink(o)
+    n = new_of(b); o = f"{work}/{os.getpid()}"; open(o, "wb").write(n); sha = hashlib.sha256(n).hexdigest(); job.store(o, keep, sha, log); os.unlink(o)
     weak = b[:4] == b"WEAK"
     return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 70.0, score_low=10.0 if weak else 65.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mp4"))
 
@@ -429,12 +429,48 @@ def somebody_accepts_a_file(n):
     F = Farm("accept", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); hit = [r for r in (A, B) if F.replaced(r)][0]; p = f"{F.lib}/{M.final_name(hit, 'mp4')}"; open(p, "wb").write(b"mine"); F.go("publish", "--replace", "--once"); F.go("resume"); c = F.go("publish", "--replace", "--once"); check(n + ": still not clear", c == 4 and F.good_copy(hit), F.err)
     i = F.sql("SELECT id FROM files WHERE state = 'attention'")[0][0]; F.go("resume", i); c = F.go("publish", "--replace", "--once"); check(n, c == 0 and open(p, "rb").read() == b"mine" and not F.staged() and sorted(s for s, in F.sql("SELECT state FROM files")) == ["done", "skipped"], (c, F.err, F.staged()))
 
+AWAY = "import errno\nk = []; job.PAUSE = .05\ndef away(p, code):\n k.append(1); raise OSError(code, 'x', p)\n"
+
+@case
+def finished_video_waits_for_the_storage(n):
+    """The NAS is back after a restart, but its datasets are still locked: every call fails for a while. Hours of work must not be lost by that."""
+    T = [("the copy cannot begin", "real = open\ndef f(p, *a, **z):\n if str(p).endswith('.part') and len(k) < 5: away(p, {e})\n return real(p, *a, **z)\njob.open = f"),
+         ("the copy began, the answer was lost", "real = open\ndef f(p, *a, **z):\n x = real(p, *a, **z)\n if str(p).endswith('.part') and not k: x.close(); away(p, {e})\n return x\njob.open = f"),
+         ("it breaks off and leaves a part", "real = shutil.copyfileobj; un = os.unlink\ndef f(a, b, *q):\n if len(k) < 3: b.write(b'half'); away('p', {e})\n return real(a, b, *q)\ndef u(p, *q, **z):\n if str(p).endswith('.part') and len(k) < 3: away(p, {e})\n return un(p, *q, **z)\nshutil.copyfileobj = f; os.unlink = u"),
+         ("reading it back", "real = swap.sha256\ndef f(p, *a, **z):\n if str(p).endswith('.part') and len(k) < 5: away(p, {e})\n return real(p, *a, **z)\nswap.sha256 = f"),
+         ("the name was given, the answer was lost", "real = os.link\ndef f(a, b, *q, **z):\n real(a, b, *q, **z)\n if len(k) < 1: away(b, {e})\nos.link = f"),
+         ("the folder is not confirmed", "real = swap._sync_dir\ndef f(d):\n if len(k) < 5: away(d, {e})\n return real(d)\nswap._sync_dir = f"),
+         ("the note", "real = os.rename\ndef f(a, b, *q, **z):\n if str(b).endswith('.json') and len(k) < 5: away(b, {e})\n return real(a, b, *q, **z)\nos.rename = f"),
+         ("the note is there, the answer was lost", "real = os.rename\ndef f(a, b, *q, **z):\n real(a, b, *q, **z)\n if str(b).endswith('.json') and not k: away(b, {e})\nos.rename = f")]
+    for i, (what, evil) in enumerate(T):
+        for e in ("ESTALE", "EIO"):
+            F = Farm(f"away{i}{e.lower()}", {A: "GOOD"}); c = F.go("work", "--once", EVIL="import shutil\n" + AWAY + evil.replace("{e}", "errno." + e)); t = F.staged()
+            check(f"{n}: {what}, {e}", c == 0 and F.state(A)[:2] == ["ready", "1"] and F.good_copy(A) and len(t) == 2 and "Geheim" not in F.err and "waiting for the storage" in F.err, (c, F.state(A), t, F.err))
+    for i, (what, evil) in enumerate((("link", "real = os.link\ndef f(a, b, *q, **z): real(a, b, *q, **z); raise OSError(errno.EEXIST, 'x', b)\nos.link = f"), ("rename", "real = os.rename\ndef f(a, b, *q, **z): real(a, b, *q, **z); raise OSError(errno.ENOENT, 'x', a)\nos.rename = f"))):
+        F = Farm(f"replay{i}", {A: "GOOD"}); c = F.go("work", "--once", EVIL="import errno\n" + evil); check(f"{n}: a restarted server denies a {what} that worked", c == 0 and F.state(A)[:2] == ["ready", "1"] and F.good_copy(A) and len(F.staged()) == 2, (c, F.state(A), F.staged(), F.err))
+    F = Farm("awaylease", {A: "GOOD"}); w = F.start("work", "--once", EVIL="import shutil\n" + AWAY + T[0][1].replace("{e}", "errno.ESTALE").replace("len(k) < 5", "len(k) < 200")); time.sleep(4.5)   # longer than the lease
+    c = F.go("work", "--once"); check(n + ": nobody else gets it meanwhile", F.state(A)[0] == "working" and c == 0, F.state(A)); w.wait(60); check(n + ": then it is ready", F.state(A)[:2] == ["ready", "1"] and F.good_copy(A), F.state(A))
+    F = Farm("awaystop", {A: "GOOD"}); w = F.start("work", "--once", EVIL="import shutil\n" + AWAY + T[0][1].replace("{e}", "errno.ESTALE").replace("len(k) < 5", "True")); time.sleep(2); os.kill(w.pid, signal.SIGTERM); w.wait(10); check(n + ": can be stopped while it waits", F.state(A)[:2] == ["queued", "0"], F.state(A))
+    F = Farm("awayever", {A: "GOOD"}); c = F.go("work", "--once", EVIL="import shutil\n" + AWAY + "job.PATIENCE = 1\n" + T[0][1].replace("{e}", "errno.ESTALE").replace("len(k) < 5", "True")); check(n + ": not forever", c == 1 and F.state(A)[:2] == ["queued", "1"], (c, F.state(A)))
+    F = Farm("awayright", {A: "GOOD"}); c = F.go("work", "--once", EVIL="import shutil\n" + AWAY + T[0][1].replace("{e}", "errno.EACCES").replace("len(k) < 5", "True")); check(n + ": missing rights are no reason to wait", c == 1 and F.state(A)[:2] == ["queued", "1"], (c, F.state(A)))
+
+@case
+def scans_take_turns_from_the_start(n):
+    """Everything a scan reads or creates in the staging folder happens while it holds the lock, or it goes on with the names of yesterday."""
+    F = Farm("turns", {A: "GOOD"}); w = F.d + "/w1"; a = F.start("scan", EVIL=WAIT + f"real = fleet.Folder.load\ndef f(s):\n x = real(s); wait({w!r}); return x\nfleet.Folder.load = f"); until(w)
+    p = f"{F.lib}/{B}"; os.makedirs(os.path.dirname(p), exist_ok=True); b = b"GOOD" + random.randbytes(60_000); open(p, "wb").write(b); F.files[B] = b; c = F.go("scan"); open(w + ".go", "w").close(); a.wait(30); check(n + ": one at a time", c == 5 and a.returncode == 0, (c, a.returncode)); c = F.go("scan")
+    ids = {x[0] for x in F.sql("SELECT id FROM files")}; names = {json.loads(l)[0] for l in open(F.st + "/names.jsonl")}; check(n + ": every file has its name", c == 0 and len(ids) == 2 and ids <= names, (c, ids, names))
+    F = Farm("turnsnew", {A: "GOOD"}); shutil.rmtree(F.st); os.makedirs(F.st); F.sql("TRUNCATE files, history, runs, published, farm, scans, programs"); w = F.d + "/w1"
+    a = F.start("scan", EVIL=WAIT + f"real = fleet.save\ndef f(p, *q):\n if p.endswith('farm.json'): wait({w!r})\n return real(p, *q)\nfleet.save = f"); until(w); c = F.go("scan"); open(w + ".go", "w").close(); a.wait(30)
+    check(n + ": one farm", c == 5 and F.go("work", "--once") == 0 and F.state(A)[0] == "ready", (c, F.err))
+
 @case
 def copy_keeps_foreign_files(n):
     d = W + "/part"; os.makedirs(d); open(d + "/o", "wb").write(b"x"); open(d + "/k.part", "wb").write(b"theirs")
+    job.store(d + "/o", d + "/k", swap.sha256(d + "/o")); check(n + ": a part", open(d + "/k", "rb").read() == b"x" and open(d + "/k.part", "rb").read() == b"theirs"); open(d + "/k", "wb").write(b"theirs")
     try: job.store(d + "/o", d + "/k", swap.sha256(d + "/o")); r = "stored"
-    except OSError: r = "refused"
-    check(n, r == "refused" and open(d + "/k.part", "rb").read() == b"theirs", r)
+    except FileExistsError: r = "refused"
+    check(n + ": the name itself", r == "refused" and open(d + "/k", "rb").read() == b"theirs" and sorted(os.listdir(d)) == ["k", "k.part", "o"], (r, os.listdir(d)))
 
 @case
 def crash_at_every_step(n):

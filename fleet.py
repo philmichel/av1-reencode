@@ -258,7 +258,13 @@ def save(path, text):
     t = f"{path}.{os.getpid()}.tmp"
     with open(t, "w") as f:
         f.write(text); f.flush(); os.fsync(f.fileno())
-    os.rename(t, path); swap._sync_dir(os.path.dirname(path))
+    try:
+        os.rename(t, path)
+    except FileNotFoundError:   # a server that has just restarted may say this about a rename that worked
+        with open(path) as f:
+            if f.read() != text:
+                raise
+    swap._sync_dir(os.path.dirname(path))
 
 
 def clean(text, library):
@@ -294,13 +300,15 @@ BY_NAME = ("VR or 3D", "the new name would be too long", "a file with the new na
 
 
 def scan(x):
-    F = Folder(x.staging, x.library); farm = F.farm(new=True); t0 = time.time(); F.load(); seen, names = {}, {}
+    F = Folder(x.staging, x.library); seen, names = {}, {}
     def stop(e): raise e
+    os.makedirs(F.root, exist_ok=True)
     with open(os.path.join(F.root, "scan.lock"), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("another scan is running", file=sys.stderr); return 5
+        farm = F.farm(new=True); t0 = time.time(); F.load()
         for d, ds, fs in os.walk(F.library, onerror=stop):
             ds[:] = sorted(n for n in ds if not n.startswith("."))
             for n in fs:
@@ -418,7 +426,7 @@ def work(x):
             if rest := unsettled(path, x.settle):
                 raise Later(rest)
             result = job.process(path, x.work, rules, lambda m: say(ident, m, path), keep=staged, watch=watch); result["target"] = os.path.splitext(result.pop("final"))[1][1:]; state = "ready"
-            result = dict(watch.facts, **result, times=watch.times, node=NODE); save(staged + ".json", json.dumps(dict(result, id=ident, token=token, name=F.names[ident])))
+            result = dict(watch.facts, **result, times=watch.times, node=NODE); note = json.dumps(dict(result, id=ident, token=token, name=F.names[ident])); job.patient(lambda: save(staged + ".json", note), lambda m: say(ident, m, path))
         except Later as e:
             state, reason, wait, more = "queued", YOUNG, e.args[0], dict(tries=f["tries"] - 1)
         except M.Skip as e:

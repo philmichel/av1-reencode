@@ -43,6 +43,7 @@ These rules carry the whole design. Most of them exist because an earlier versio
 - **After every step look at the server again.** NFS may answer a plain `stat` from memory for up to a minute. Use `swap.fresh()`, `swap.identity()` and `sha256(drop_cache=True)`.
 - **A storage error ends in a stop, not in a guess.** A swap that has begun is finished or undone first, so that no file stays hidden.
 - **Tell apart whose fault it is.** `Skip`: the file does not fit, or a person moved it. `Failed`: the result did not pass. Everything else is this machine or the storage: the worker exits and the file goes back into the queue.
+- **A finished video waits for the storage.** Hours of work are in it. While the staging folder answers with errors, for example because a NAS has started but its datasets are still locked, `job.patient()` tries again for a day and the worker keeps the file.
 - **`published` has one line per token.** A repeated step must not count a file twice.
 
 Raise these numbers when they apply:
