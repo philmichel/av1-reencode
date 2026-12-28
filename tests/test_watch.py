@@ -8,19 +8,29 @@ w = job.Watch(); seen, said, over = [], [], threading.Event()
 def look():
     while not over.wait(.1): seen.append(w.now())
 T = threading.Thread(target=look); T.start()
-try: r = job.process(video, W + "/w", job.Rules(min_size=0), said.append, watch=w)
+try: r = job.process(video, W + "/w", job.Rules(min_size=0), said.append, keep=W + "/new", watch=w)
 finally: over.set(); T.join()
 def check(what, ok, more=""):
     if not ok: bad.append(what); print("FAIL", what, more)
 order = [s for i, s in enumerate(x["step"] for x in seen) if s and (i == 0 or s != seen[i - 1]["step"])]
-check("steps in order", [s for i, s in enumerate(order) if s not in order[:i]] == [s for s in ("copy", "check", "search", "encode", "verify", "play", "compare", "score") if s in order] and {"search", "encode", "compare"} <= set(order), order)
+check("steps in order", [s for i, s in enumerate(order) if s not in order[:i]] == [s for s in ("copy", "check", "search", "encode", "verify", "play", "compare", "score", "store") if s in order] and {"search", "encode", "compare"} <= set(order), order)
 look_ = [x["share"] for x in seen if x["step"] == "check" and x["share"] is not None]; check("check has a share too", look_ == sorted(look_) and look_[-1] > .2, look_)
 enc = [x["share"] for x in seen if x["step"] == "encode"]; first = [x["since"] for x in seen if x["step"] == "encode"][:1]; one = [x["share"] for x in seen if x["step"] == "encode" and x["since"] == first[0]]
 check("share between 0 and 1", all(0 <= x <= 1 for x in enc), enc); check("share grows", one == sorted(one) and one[-1] > one[0], one)
-check("times add up", abs(sum(w.times.values()) - r["seconds"]) < 3 and set(w.times) == {"copy", "check", "search", "encode", "verify", "play", "compare", "score"}, (w.times, r["seconds"]))
+check("times add up", abs(sum(w.times.values()) - r["seconds"]) < 3 and set(w.times) == {"copy", "check", "search", "encode", "verify", "play", "compare", "score", "store"}, (w.times, r["seconds"]))
 f = w.facts; q = f["tried"]; check("every compression that was tried", [x["scenes"] for x in q][0] == "first" and q[-1]["scenes"] == "all" and "final" in [x["scenes"] for x in q] and (q[-1]["crf"], q[-1]["score"], q[-1]["low"]) == (r["crf"], r["score"], r["score_low"]) and all(0 < x["size"] < 2 and 0 < x["low"] <= x["score"] < 100 for x in q) and len(q) == sum("average" in x for x in said), (q, said))
 check("what is gone with the original, and what it cost", f["pix"] == "yuv420p" and 0 < f["video_bytes"] < f["old_bytes"] and f["cpu"] > 10 and (f["version"], f["lp"], f["parallel"]) == (M.VERSION, M.LP, M.PARALLEL), f)
 check("facts", (f["type"], f["codec"], f["width"], f["height"], f["fps"], f["sound"], f["svt"], f["ffmpeg"], f["rules"]) == ("mp4", "h264", 640, 360, 25.0, ["aac"], M.versions()["svt"], M.versions()["ffmpeg"], job.RULES) and abs(f["duration"] - 100) < .2, f)
+# where the weak places are: measured again, only with the time that was stored
+P = [x for s in r["scenes"] for x in s]; V = next(s for s in M.probe(video)["streams"] if s["codec_type"] == "video"); mean = [sum(x[1] for x in s) / len(s) for s in r["scenes"]]; low = min(P, key=lambda x: x[1]); high = max(P, key=lambda x: x[1])
+check("scenes add up to the scores", len(r["scenes"]) == job.scenes(100) and all(len(s) == 6 for s in r["scenes"]) and abs(min(mean) - r["score_low"]) < .02 and abs(sum(mean) / len(mean) - r["score"]) < .02 and [x[0] for x in P] == sorted(x[0] for x in P), r["scenes"])
+def again(at):
+    for d, f in (("r", video), ("d", W + "/new")): M.pictures(f, V, [round(at * 25)], f"{W}/{d}", d == "d")
+    s = M.ssimu2(W + "/r/1.png", W + "/d/1.png"); g = subprocess.run([M.FF + "ffmpeg", "-v", "error", "-i", W + "/r/1.png", "-i", W + "/d/1.png", "-lavfi", "[0]format=yuv420p10le[a];[1]format=yuv420p10le[b];[a][b]psnr=stats_file=-", "-f", "null", "-"], capture_output=True, text=True).stdout; [shutil.rmtree(f"{W}/{d}") for d in "rd"]
+    return s, min(float(x) for x in re.findall(r"psnr_[yuv]:([\d.]+)", g))
+check("lowest and highest picture are where it says", all(abs(again(at)[0] - s) < .02 for at, s in (low, high)) and high[1] - low[1] > .1, (low, again(low[0]), high, again(high[0])))
+check("worst frame is where it says", abs(again(r["frame_worst_at"])[1] - r["frame_worst"]) < 1.5, (r["frame_worst_at"], r["frame_worst"], again(r["frame_worst_at"]))); check("worst second lies inside", 0 <= r["vmaf_worst_at"] < 100, r["vmaf_worst_at"])
+check("position of the worst second", job.worst_second([90] * 40 + [70, 60, 50, 60] + [90] * 60, 4) == (60, 40) and job.worst_second([80, 70], 4) == (75, 0) and job.worst_second([90, 90, 50], 1) == (50, 2))
 two = [re.search(r"average ([\d.]+), worst ([\d.]+)", [m for m in said if x in m][-1]).groups() for x in (f"crf {r['crf']}, final scenes:", "final: ")]; check("the search knows the final score", two[0] == two[1] and r["attempts"] == 1, said)
 def small(*a): raise M.Failed("saves only 27%")
 job.verify, job.search, w3 = small, lambda *a: (40, None), job.Watch()   # a finished video that is not worth it

@@ -333,12 +333,17 @@ DIP = 28   # dB. Real encodes stay above 31, glitches are between 9 and 27
 
 
 def worst_frame(path, frames):
-    """The lowest PSNR of any single frame, in brightness or in one of the two colours. Finds a flash of wrong brightness or colour that averages and SSIM-like scores miss."""
+    """The lowest PSNR of any single frame, in brightness or in one of the two colours, and the number of that frame. Finds a flash of wrong brightness or colour that averages and SSIM-like scores miss."""
     with open(path) as g:
-        rows = [[min(60, float(l.split(f" psnr_{c}:")[1].split()[0])) for c in ("y", "u", "v")] for l in g]
+        rows = [[min(math.inf, float(l.split(f" psnr_{c}:")[1].split()[0])) for c in ("y", "u", "v")] for l in g]
     if len(rows) != frames:
         raise M.Failed("full comparison incomplete")
-    return min(map(min, rows))
+    q, n = min((min(x), n) for n, x in enumerate(rows)); return min(60, q), n
+
+
+def worst_second(f, w):
+    """The lowest average of w values in a row, and where it starts."""
+    return min((sum(f[i:i + w]) / len(f[i:i + w]), i) for i in range(0, max(1, len(f) - w + 1)))
 
 
 def compare(src, out, v, work, frames, progress=()):
@@ -413,17 +418,18 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
     f = [x["metrics"]["vmaf"] for x in json.load(open(f"{work}/v.json"))["frames"]]; os.unlink(f"{work}/v.json")
     need(len(f) >= frames // 6, "full comparison incomplete")
-    dip = worst_frame(f"{work}/psnr.txt", frames); os.unlink(f"{work}/psnr.txt")
+    dip, dip_at = worst_frame(f"{work}/psnr.txt", frames); os.unlink(f"{work}/psnr.txt")
     need(dip >= DIP, f"broken frames: PSNR down to {dip:.0f} dB")
     need(len(os.listdir(f"{work}/r")) == len(os.listdir(f"{work}/d")) == len(pick), "could not read the frames to compare")
     one = M.together(lambda i: M.ssimu2(f"{work}/r/{i}.png", f"{work}/d/{i}.png"), range(1, len(pick) + 1))
     shutil.rmtree(f"{work}/r"); shutil.rmtree(f"{work}/d")
-    one = iter(one); s = [sum(next(one) for _ in x) / len(x) for x in groups]
-    w = max(1, round(float(t["fps"]) / 6)); worst = min(sum(f[i:i + w]) / len(f[i:i + w]) for i in range(0, max(1, len(f) - w + 1)))
+    at = lambda k: round(float((pts[min(k, frames - 1)] - pts[0]) * tb), 3)   # seconds from the first picture on
+    one = iter(one); places = [[(at(k), next(one)) for k in x] for x in groups]; s = [sum(q for _, q in x) / len(x) for x in places]
+    worst, worst_at = worst_second(f, max(1, round(float(t["fps"]) / 6)))   # every sixth frame has a value
     need(sum(f) / len(f) >= 80 and worst >= 45, f"a broken section: VMAF average {sum(f) / len(f):.0f}, worst second {worst:.0f}")
     k = len(s)
     log(f"final: average {sum(s) / k:.1f}, worst {min(s):.1f}, VMAF {sum(f) / len(f):.1f} (worst second {worst:.0f}), worst frame {dip:.0f} dB, saves {saved:.0%}")
-    return dict(score=round(sum(s) / k, 2), score_low=round(min(s), 2), vmaf=round(sum(f) / len(f), 2), vmaf_worst_second=round(worst, 1), frame_worst=round(dip, 1), saved=round(saved, 4), ok=sum(s) / k >= rules.score and min(s) >= rules.score_min)
+    return dict(score=round(sum(s) / k, 2), score_low=round(min(s), 2), vmaf=round(sum(f) / len(f), 2), vmaf_worst_second=round(worst, 1), vmaf_worst_at=at(6 * worst_at), frame_worst=round(dip, 1), frame_worst_at=at(dip_at), scenes=[[(k, round(q, 2)) for k, q in x] for x in places], saved=round(saved, 4), ok=sum(s) / k >= rules.score and min(s) >= rules.score_min)
 
 
 def sweep(workdir):
