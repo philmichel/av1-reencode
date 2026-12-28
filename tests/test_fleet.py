@@ -271,7 +271,8 @@ def another_file_with_the_same_size_and_date(n):
 
 @case
 def tables_of_another_version(n):
-    F = Farm("layout", {A: "GOOD"}); F.sql("UPDATE layout SET n = n + 1"); check(n, all(F.go(*q) == 1 and "layout" in F.err for q in (("scan",), ("work", "--once"), ("publish", "--replace", "--once"))), F.err); F.sql("DROP TABLE layout"); check(n + ": from before there were numbers", F.go("scan") == 1 and "layout 0" in F.err, F.err)
+    F = Farm("layout", {A: "GOOD"}); F.sql("UPDATE layout SET n = n + 1"); check(n, all(F.go(*q) == 1 and "layout" in F.err for q in (("scan",), ("work", "--once"), ("publish", "--replace", "--once"))), F.err); F.sql("UPDATE layout SET n = 1"); F.sql("DROP TABLE verdicts"); old = F.sql("SELECT * FROM files"); c = F.go("scan"); check(n + ": the first one is brought up to date", c == 0 and F.sql("SELECT n FROM layout") == [[str(fleet.LAYOUT)]] and F.sql("SELECT count(*) FROM verdicts") == [["0"]] and F.sql("SELECT * FROM files") == old and F.go("work", "--once") == 0 and F.state(A)[0] == "ready", F.err)
+    F.sql("DROP TABLE layout"); check(n + ": from before there were numbers", F.go("scan") == 1 and "layout 0" in F.err, F.err)
 
 @case
 def note_that_does_not_fit(n):

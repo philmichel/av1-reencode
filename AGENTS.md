@@ -52,7 +52,7 @@ Raise these numbers when they apply:
 | --- | --- |
 | `job.RULES` | a change of limits or skip rules that could decide differently about a file |
 | `job.RULES_FROM` | finished work made by older rules must not be published any more |
-| `fleet.LAYOUT` | any change of the tables, not a new entry in `facts`. From the first deployment on it needs a migration, today there is none |
+| `fleet.LAYOUT` | any change of the tables, not a new entry in `facts`. It needs a step in `STEPS`, which has to work while programs with the old number are still running |
 
 ## Decisions
 
@@ -127,7 +127,7 @@ A release gets a tag without a `v`, for example `gh release create 0.2.0 --gener
 | --- | --- |
 | patch | something is fixed or faster, videos are encoded and judged as before |
 | minor | there is a new feature, or `RULES` went up, or a tool that changes the results |
-| major | first when `--replace` has proven itself on a real library, later when an update needs steps by hand, for example a new `fleet.LAYOUT` |
+| major | first when `--replace` has proven itself on a real library, later when an update needs steps by hand |
 
 | Variable | Meaning |
 | --- | --- |

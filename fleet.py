@@ -23,7 +23,7 @@ TRIES = 3
 LOCK = 0x617631
 NODE = os.environ.get("NODE_NAME") or socket.gethostname()
 HELD = ("ready", "publishing", "attention")             # states with a staged file
-LAYOUT = 1   # of the tables. A change needs a new number and a way to get there from the old one
+LAYOUT = 2   # of the tables. A change needs a new number and a step in STEPS
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
   id text PRIMARY KEY,
@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS scans (
 CREATE TABLE IF NOT EXISTS programs (
   name text PRIMARY KEY, node text NOT NULL, kind text NOT NULL, started timestamptz NOT NULL DEFAULT now(), seen timestamptz NOT NULL, doing text, info jsonb);
 """
+STEPS = {2: """
+CREATE TABLE verdicts (                  -- of a person who compared a finished video with the original. The last one about an encode counts
+  n bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
+  id text NOT NULL, token text NOT NULL, good boolean NOT NULL,
+  place real,                            -- seconds from the first picture on, where it was noticed
+  blind boolean,                         -- without knowing which one is the original
+  note text);
+CREATE INDEX verdicts_token ON verdicts (token, n);
+"""}   # from the layout before to this one. SCHEMA is the first one
 
 
 class DB:
@@ -88,10 +97,12 @@ def setup(c, farm, new=False):
     """Queue and staging folder belong together. Only a scan may fill an empty database."""
     c.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK + 1,)); r = c.execute("SELECT to_regclass('files') IS NOT NULL AS old, to_regclass('layout') IS NOT NULL AS known").fetchone()
     n = (c.execute("SELECT n FROM layout").fetchone() or dict(n=0))["n"] if r["known"] else 0 if r["old"] else None
-    if n not in (None, LAYOUT):
-        raise RuntimeError(f"the tables have layout {n}, this program needs {LAYOUT}")
     if n is None:
-        c.execute(SCHEMA); c.execute("INSERT INTO layout VALUES (%s)", (LAYOUT,))
+        c.execute(SCHEMA); c.execute("INSERT INTO layout VALUES (1)"); n = 1
+    if not 1 <= n <= LAYOUT:
+        raise RuntimeError(f"the tables have layout {n}, this program needs {LAYOUT}")
+    for k in range(n + 1, LAYOUT + 1):
+        c.execute(STEPS[k]); c.execute("UPDATE layout SET n = %s", (k,))
     r = c.execute("SELECT id FROM farm").fetchone()
     if r is None and new:
         c.execute("INSERT INTO farm VALUES (%s)", (farm,))
