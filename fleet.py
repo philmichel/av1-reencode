@@ -515,19 +515,23 @@ class Publisher:
     def holds(self, path, sha):
         return again(self.content, path)[0] == sha
 
-    def end(self, f, state, reason=None, wait=None, **cols):
-        """For a video that never went near the library, or whose outcome is certain."""
+    def end(self, f, state, reason=None, wait=None, was=(), **cols):
+        """For a video that never went near the library, or whose outcome is certain. was: only while the row still has this token, else somebody decided about the video meanwhile and the staged copy goes."""
         if state == "queued":
             cols["token"] = None
             if f["tries"] >= TRIES:
                 state = "error"
         def write(c):
+            if was != () and c.execute("SELECT token FROM files WHERE id = %s FOR UPDATE", (f["id"],)).fetchone()["token"] != was:
+                return False
             if state == "done":
                 add(c, cols["result"])
             if cols.get("result"):   # still open when an old database came back
                 finish(c, f["token"], "ready", None, plain(cols["result"]))
-            move(c, f["id"], state, reason, wait, **cols)
-        self.db(write); swap._step("fleet-ended"); say(f["id"], f"{state} {reason or ''}")
+            return move(c, f["id"], state, reason, wait, **cols)
+        if not self.db(write):
+            return self.F.forget(f["id"], f["token"])
+        swap._step("fleet-ended"); say(f["id"], f"{state} {reason or ''}")
         if state not in HELD:
             self.F.forget(f["id"], f["token"])
 
@@ -627,9 +631,10 @@ class Publisher:
             except (FileNotFoundError, NotADirectoryError):
                 pass   # somebody was done with it before the video got its new name, so everything is different now
         if not mine or n >= TRIES:
-            return self.end(f, "failed", note or "could not be swapped") if mine else self.F.forget(i, t)
-        self.end(f, "ready", note or "interrupted", self.x.pause * 20 if note else 0, token=t, result=r)
-        os.unlink(b + ".swap")
+            return self.end(f, "failed", note or "could not be swapped", was=row["token"]) if mine else self.F.forget(i, t)
+        self.end(f, "ready", note or "interrupted", self.x.pause * 20 if note else 0, was=row["token"], token=t, result=r)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(b + ".swap")
 
     def tidy(self):
         """Videos without a mark never went near the library. Those the database forgot are used if they still fit, the rest goes."""
