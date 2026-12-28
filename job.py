@@ -3,7 +3,7 @@ import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, ma
 from fractions import Fraction
 import media as M, swap
 
-RULES = 1   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
+RULES = 2   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
 RULES_FROM = 1   # the publisher still takes results that were made by these rules
 
 
@@ -82,10 +82,10 @@ def scenes(dur):
     return 4 if dur < 600 else 6 if dur < 2400 else 8
 
 
-def final_pictures(t, last):
-    """Numbers of the pictures that the final check looks at, six from seven seconds of every scene. Nothing after last."""
+def final_pictures(t, frames):
+    """Numbers of the pictures that the final check looks at, six from seven seconds of every scene. A video under 80 seconds ends before the last ones."""
     n = scenes(t["dur"])
-    return [sorted({min(last, int(t["packets"] * (.03 + .94 * (i + .75) / n)) + round(j * float(t["fps"]))) for j in (0, 1.4, 2.8, 4.2, 5.6, 7)}) for i in range(n)]
+    return [sorted({min(frames - 1, int(frames * (.03 + .94 * (i + .75) / n)) + round(j * float(t["fps"]))) for j in (0, 1.4, 2.8, 4.2, 5.6, 7)}) for i in range(n)]
 
 
 def search(src, p, v, t, rules, work, log, watch):
@@ -96,13 +96,11 @@ def search(src, p, v, t, rules, work, log, watch):
     a, b = t["dur"] * .03, t["dur"] * .97 - 8
     first = [(a + (b - a) * (i + .25) / n, [int(length * x) for x in (.08, .25, .42, .58, .75, .92)], length) for i in range(n)]   # where it starts, pictures to compare, length
 
-    def begin(k):
-        """Where to seek so that picture k comes first."""
-        x = t["times"]
-        return max(0, (x[k - 1] + x[k]) / 2 - float(p["format"].get("start_time") or 0)) if k and len(x) == t["packets"] else k / fps
-    then = []   # the encoder works in closed groups. A test encode that starts with a group, and does not end too soon after the last picture, has the same pictures as the whole encode, bit for bit
-    for x in final_pictures(t, t["packets"] - 1 - max(3, t["packets"] // 1000)):   # a few at the end may turn out not to be playable
-        k = x[0] // g * g; then.append((begin(k), [i - k for i in x], min(x[-1] + 96, t["packets"]) - k))
+    then, final, when = [], final_pictures(t, t["packets"]), t["times"]
+    if len(when) == t["packets"] > final[-1][-1] + max(3, t["packets"] // 1000) + 1:   # otherwise nobody knows exactly which pictures it will be, and only the final check can tell
+        for x in final:   # the encoder works in closed groups. A test encode that starts with a group, and does not end too soon after the last picture, has the same pictures as the whole encode, bit for bit
+            k = x[0] // g * g; at = (when[k - 1] + when[k]) / 2 - float(p["format"].get("start_time") or 0)   # seeking there gives picture k first
+            then.append((max(0, at), [i - k for i in x], min(x[-1] + 1 + 96, t["packets"]) - k))
 
     def sample(crf, k, at, pick, frames):
         o = f"{work}/s{k}-{crf}.ivf"
@@ -118,16 +116,18 @@ def search(src, p, v, t, rules, work, log, watch):
         log(f"crf {crf}{note}: average {r['avg']:.1f}, worst {r['low']:.1f}, video size {r['ratio']:.0%}")
         return r
 
-    return find_both(lambda c: trial(c, first), lambda c: trial(c, then, ", final scenes"), rules)
+    return find_both(lambda c: trial(c, first), then and (lambda c: trial(c, then, ", final scenes")), rules)
 
 
 def find_both(first, then, rules):
     """The highest CRF that is good enough in both sets of scenes."""
-    crf, r = find_crf(first, rules)
+    crf, r = find_crf(first, rules); size = []
+    if not then:
+        return crf, r
 
     def again(c):
-        x = then(c)
-        return {**x, "ratio": (x["ratio"] + r["ratio"]) / 2}   # both sets together say more about the size
+        x = then(c); size.append(x["ratio"])
+        return {**x, "ratio": x["ratio"] * (1 + r["ratio"] / size[0]) / 2}   # both sets together say more about the size, and the first one should grow like the second
     return find_crf(again, dataclasses.replace(rules, crf_max=crf))
 
 
@@ -369,7 +369,7 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     need(not r.stderr.strip(), "playback errors: " + r.stderr); need(len(shown(crc)[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
     saved = 1 - os.path.getsize(out) / os.path.getsize(src)
     need(saved >= rules.saving, f"saves only {saved:.0%}")
-    groups = final_pictures(t, frames - 1); pick = sum(groups, [])
+    groups = final_pictures(t, frames); pick = sum(groups, [])
     watch.step("compare", frames); compare(src, out, v, work, frames, watch.flags()); watch.step("score")
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
     f = [x["metrics"]["vmaf"] for x in json.load(open(f"{work}/v.json"))["frames"]]; os.unlink(f"{work}/v.json")
