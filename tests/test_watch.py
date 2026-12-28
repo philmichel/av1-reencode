@@ -44,7 +44,7 @@ def only_search(src, p, v, t, *a):
 job.search = only_search
 try: job.process(avi, W + "/w", job.Rules(min_size=0), lambda m: None)
 except M.Skip as e: check("only the search", str(e) == "enough", e)
-F = frames(); at = [F.index(frames("-ss", f"{x:.3f}", "-t", "1")[0]) for x in got[4:]]; check("every final scene starts with a group", len(got) == 8 and len(set(F)) == len(F) and not any(k % M.group(25) for k in at) and max(at) > 1000, (len(got), at, len(set(F)), len(F)))
+F = frames(); at = [F.index(frames("-ss", f"{x:.3f}", "-t", "1")[0]) for x in got[4:]]; want = [x[0] // M.group(25) * M.group(25) for x in job.final_pictures(dict(dur=90, fps=25), len(F))]; check("every final scene starts with its group", len(set(F)) == len(F) == 2250 and sorted(at) == want and len(want) == 4, (at, want, len(set(F))))
 def small(*a): raise M.Failed("saves only 27%")
 job.verify, job.search, w3 = small, lambda *a: (40, None), job.Watch()   # a finished video that is not worth it
 try: job.process(video, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w3)
