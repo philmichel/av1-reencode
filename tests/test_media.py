@@ -11,8 +11,9 @@ V = lambda size="640x360", rate="25", d=64: ["-f", "lavfi", "-i", f"testsrc2=s={
 H = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-c:a", "aac", "-b:a", "128k"]
 def srt(p): open(p, "w").write("1\n00:00:05,000 --> 00:00:08,000\nHello\n\n2\n00:00:20,000 --> 00:00:22,000\nWorld\n"); return p
 def meta(p): open(p, "w").write(";FFMETADATA1\ntitle=A title\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=30000\ntitle=one\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=30000\nEND=64000\ntitle=two\n"); return p
+def whole(p): open(p, "w").write(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=590000\ntitle=all of it\n"); return p
 GOOD = {
- "long.mp4": lambda o, d: ff(*V("854x480", d=590), *H, o),   # for the memory check at the end
+ "long.mp4": lambda o, d: ff(*V("854x480", d=590), "-i", whole(d + "/m"), *H, "-ar", "44100", "-map", "0", "-map", "1", "-map_chapters", "2", o),   # for the memory check at the end, and one chapter that ffmpeg's own clock for MP4 cannot hold
  "plain.mp4": lambda o, d: ff(*V(rate="30000/1001"), *H, o),
  "shape.mp4": lambda o, d: ff(*V("720x480"), *H, "-vf", "setsar=355/476", o),
  "rotated.mp4": lambda o, d: (ff(*V(), *H, d + "/r.mp4"), ff("-display_rotation:v:0", "90", "-i", d + "/r.mp4", "-map", "0", "-c", "copy", o)),
