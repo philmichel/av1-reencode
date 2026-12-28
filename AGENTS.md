@@ -26,6 +26,7 @@ Agents: never write to a real library, never use `--replace` outside of tests an
 | `job.py` | `process()`: the steps for one file, from the skip checks to the staged result. `verify()`: every check of the finished file. `Rules`: the limits. Never touches the library |
 | `media.py` | commands for ffmpeg and ssimulacra2, `eligible()` and `scan()` decide which files are suitable |
 | `web.py`, `overview.html`, `page.html` | the pages: the overview, and comparing finished videos with their originals. Also `/metrics`. Only reads files, writes only the table `verdicts` |
+| `docs/` | the picture in the README. Invented data only, never a real library |
 | `swap.py` | the only code that changes the library. Called by the publisher |
 | `Dockerfile` | tools, test image, published image |
 | `.github/` | build, tests, publishing, linting, Renovate |
@@ -192,8 +193,7 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 
 Workers and pages are in use. The publisher is complete and tested, but has not replaced anything yet.
 
-1. **Alerts** from `/metrics`.
-2. **The publisher**, first with a small `--limit`.
+1. **The publisher**, first with a small `--limit`.
 
 For a deployment:
 

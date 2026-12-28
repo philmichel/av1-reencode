@@ -189,7 +189,7 @@ class Site:
             # an encode counts once, and only if its file still has that result
             sizes = "coalesce(sum((r.facts->>'old_bytes')::float), 0) AS old, coalesce(sum((r.facts->>'new_bytes')::float), 0) AS new"; ready = "FROM runs r JOIN files f USING (token) WHERE r.outcome = 'ready' AND f.state IN ('ready', 'publishing', 'done', 'attention') AND r.facts ? 'new_bytes'"
             w = one(f"SELECT {T('now()')} AS now, least(86400, {T('now() - min(started)')}) AS w FROM runs"); recent = f"> now() - make_interval(secs => {w['w'] or 0})"
-            return dict(now=w["now"], window=w["w"], states=rows("SELECT state, count(*) AS n, sum(size)::float AS size FROM files WHERE here GROUP BY 1"), finished=one(f"SELECT count(*) AS n, {sizes} {ready}"),
+            r = dict(now=w["now"], window=w["w"], states=rows("SELECT state, count(*) AS n, sum(size)::float AS size FROM files WHERE here GROUP BY 1"), finished=one(f"SELECT count(*) AS n, {sizes} {ready}"),
                         handled=one(f"SELECT coalesce(sum(coalesce((r.facts->>'old_bytes')::float, f.size)), 0)::float AS x FROM runs r LEFT JOIN files f USING (id) WHERE r.outcome IN ('ready', 'skipped', 'failed') AND r.ended {recent}")["x"],
                         saved=one(f"SELECT coalesce(sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float), 0) AS x {ready} AND r.ended {recent}")["x"],
                         published=one("SELECT count(*) AS n, coalesce(sum(old_bytes - new_bytes), 0)::float AS freed FROM published"), scan=(one(f"SELECT {T('max(at)')} AS at FROM scans") or {}).get("at"), lost=one("SELECT count(*) AS n FROM runs WHERE outcome = 'lost'")["n"],
@@ -199,6 +199,12 @@ class Site:
                         hours=rows(f"SELECT {T("date_trunc('hour', r.ended)")} AS at, count(*) AS n, sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float) AS saved {ready} GROUP BY 1 ORDER BY 1"),
                         last=rows(f"""SELECT r.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.state IN ('ready', 'attention') THEN r.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
                         open=one("SELECT count(*) AS n FROM files f WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.token = f.token)")["n"])
+            # one letter per file in the order of the queue, and where in there the files with a name on the page are
+            m = c.execute("""WITH q AS (SELECT id, state, row_number() OVER (ORDER BY priority DESC, id) AS n FROM files WHERE here)
+                SELECT coalesce(string_agg(CASE WHEN state = 'queued' THEN '.' WHEN state = 'working' THEN 'w' WHEN state = 'skipped' THEN 's' WHEN state IN ('failed', 'error', 'attention') THEN 'f' ELSE 'r' END, '' ORDER BY n), '') AS map,
+                coalesce(jsonb_object_agg(id, n - 1) FILTER (WHERE id = ANY(%s)), '{}') AS places FROM q""", ([x["id"] for x in r["now_running"] + r["last"]],)).fetchone()
+            for x in r["now_running"] + r["last"]: x["place"] = m["places"].get(x["id"])
+            return dict(r, map=m["map"])
         r = self.db(q)
         for x in r["last"]:
             q = x.pop("facts"); x.update({k: q.get(k) for k in ("old_bytes", "new_bytes", "score", "score_low", "vmaf_worst_second", "crf", "codec", "height", "duration")})

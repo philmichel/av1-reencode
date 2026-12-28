@@ -64,7 +64,9 @@ python3 web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--p
 
 In the image: `--entrypoint python3 IMAGE /app/web.py ...`
 
-The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. It updates itself.
+The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. Every square is a video, in the order of the queue. It updates itself.
+
+![The start page, with invented data](docs/overview.png)
 
 `/compare` shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
 
