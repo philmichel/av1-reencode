@@ -16,6 +16,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 .prep { --c: var(--prep); } .enc { --c: var(--enc); } .test { --c: var(--test); } .bar i, .legend i { background: var(--c); } .finished { background: var(--done) !important; } .kept { background: var(--kept) !important; } .failed { background: var(--bad) !important; } .waiting { background: var(--wait) !important; } .before { background: var(--old); }
 #map { position: relative; margin-top: 14px; } canvas { display: block; } #map > i { position: absolute; pointer-events: none; border-radius: 2px; background: var(--lit); box-shadow: 0 0 5px 2px var(--c), 0 0 18px 7px color-mix(in srgb, var(--c) 65%, transparent); animation: glow 2.4s ease-in-out infinite alternate; } #map > i.flash { background: #fff; box-shadow: 0 0 14px 8px var(--done); animation: flash 3s ease-out forwards; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 14px; } .cards section { margin: 0; border-top: 3px solid var(--c, var(--line)); transition: border-color .6s; animation: appear .5s; } .cards header { padding: 0; margin: 0; gap: 10px; flex-wrap: nowrap; } .cards header b { font-size: 16px; } .cards header span { margin-left: auto; color: var(--dim); font-size: 13px; }
+#crew { display: flex; gap: 12px; align-items: center; margin-top: 18px; } #crew button { margin: 0 0 0 auto; } #crew.off span { font-weight: 600; } .cards .pause { display: flex; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--dim); } .cards .pause button { margin-left: auto; } .cards .idle { opacity: .8; }
 .cards .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 6px; } .cards small { color: var(--dim); display: block; min-height: 1.45em; } .doing { display: flex; gap: 10px; align-items: end; min-height: 24px; margin-top: 12px; } .doing .left { color: var(--dim); } .doing b { margin-left: auto; white-space: nowrap; font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .chain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; list-style: none; margin: 12px 0 0; padding: 0; font-size: 11px; color: var(--dim); } .chain li { border-top: 3px solid var(--wait); padding-top: 4px; transition: border-color .6s, color .6s; } .chain .past { border-color: color-mix(in srgb, var(--c) 55%, var(--card)); } .chain .here { border-color: var(--c); color: var(--ink); }
 @keyframes glow { from { opacity: .55; } } @keyframes flash { 60% { opacity: 1; } to { opacity: 0; transform: scale(5); } } @keyframes appear { from { opacity: 0; transform: translateY(8px); } } @keyframes shine { to { transform: translateX(100%); } } @keyframes shrink { from { width: 100%; } } @keyframes arrive { from { background: #00a88855; } }
@@ -41,6 +42,7 @@ details { margin-top: 8px; color: var(--dim); } summary { cursor: pointer; font-
 <main>
   <section><div class="top"><div><h2>Finished videos save</h2><b id="saved">–</b><p id="by"></p></div><div class="facts" id="facts"></div></div><div class="bar" id="bar" aria-hidden="true"></div><div class="legend" id="legend"></div><div id="map"><canvas role="img" tabindex="0"></canvas><div class="tip" role="status"></div></div></section>
   <section id="trouble" hidden></section>
+  <div id="crew"><span role="status"></span><button></button></div>
   <div class="cards" id="now"></div>
   <div class="two"><section><h2 id="ct"></h2><div id="chart"><div id="plot"></div><div class="tip" id="tip"></div></div><details><summary>As a table</summary><div class="wrap" id="ctab"></div></details></section><section><h2>Why files stay as they are</h2><div id="why"></div></section></div>
   <section><h2>Finished last</h2><div class="wrap" id="last"></div></section>
@@ -48,7 +50,7 @@ details { margin-top: 8px; color: var(--dim); } summary { cursor: pointer; font-
 <dialog id="about" aria-labelledby="title"></dialog>
 <script>
 "use strict";
-const $ = id => document.getElementById(id), STEP = { copy: "Copying", check: "Checking the original", search: "Looking for the quality", encode: "Encoding", mux: "Adding the sound", verify: "Checking the new file", play: "Decoding everything", compare: "Comparing every picture", score: "Scoring scenes", store: "Storing the result" };
+const $ = id => document.getElementById(id), STEP = { copy: "Copying", check: "Checking the original", search: "Looking for the quality", encode: "Encoding", mux: "Adding the sound", verify: "Checking the new file", play: "Decoding everything", compare: "Comparing every picture", score: "Scoring the samples", store: "Storing the result" };
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(x => x != null)); return e; };
 const num = (x, d = 0) => x.toLocaleString("en", { minimumFractionDigits: d, maximumFractionDigits: d }), bytes = b => b >= 1e12 ? num(b / 1e12, 2) + " TB" : b >= 1e11 ? num(b / 1e9) + " GB" : b >= 1e9 ? num(b / 1e9, b >= 1e10 ? 1 : 2) + " GB" : num(b / 1e6) + " MB", pct = x => num(100 * x) + " %";
 const span = s => s < 90 ? Math.round(s) + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? +(s / 3600).toFixed(1) + " h" : s < 5184000 ? num(s / 86400) + " days" : num(s / 2629800, 1) + " months", ago = t => span(Math.max(0, D.now - t)) + " ago";
@@ -88,11 +90,21 @@ function count(to) {
   const step = t => { const x = calm.matches || document.hidden ? 1 : Math.min(1, (t - t0) / 1400); if (shown !== to) return; $("saved").textContent = num(from + (end - from) * (1 - (1 - Math.max(0, x)) ** 3), d) + m[2]; if (x < 1) requestAnimationFrame(step); }; step(t0);
 }
 /* a card per video that is worked on. They stay the same elements, so that the bars can move smoothly */
+async function pause(worker, paused, b) {
+  if (b.ariaBusy === "true") return; b.ariaBusy = "true";   // locking it would take the focus away
+  const r = await fetch("api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ worker, paused }) }).catch(() => null); await load(); b.ariaBusy = "false"; if (!r?.ok) $("fresh").textContent = "that could not be changed";
+}
 function now() {
-  const box = $("now"), key = r => r.node + " " + r.started; for (const [k, c] of cards) if (!D.now_running.some(r => key(r) === k)) { c.box.remove(); cards.delete(k); }
-  if (!D.now_running.length) return box.replaceChildren(el("section", "", el("p", "", "No worker is busy."))); if (!cards.size) box.replaceChildren();
-  D.now_running.forEach((r, i) => {
-    let c = cards.get(key(r)); if (!c) { c = { time: el("span"), name: el("button", "name link"), meta: el("small"), step: el("span"), share: el("b"), bar: el("i"), chain: el("ol", "chain", ...CHAIN.map((x, i) => el("li", PHASE[i], x[0]))) }; c.meter = el("div", "meter", c.bar); c.box = el("section", "", el("header", "", el("b", "", r.node), c.time), c.name, c.meta, el("div", "doing", c.step, c.share), c.meter, c.chain); cards.set(key(r), c); }
+  const all = D.paused["*"], own = r => D.paused[r.worker], idle = D.workers.filter(w => !D.now_running.some(r => r.worker === w.worker)), list = [...D.now_running, ...idle.map(w => ({ ...w, idle: true }))], n = new Set(list.map(r => r.worker)).size, some = list.filter(own).length, busy = D.now_running.length;
+  $("crew").className = all ? "off" : ""; $("crew").hidden = !n; const said = all ? "Paused since " + clock(all) + (busy ? ". " + num(busy) + (busy === 1 ? " worker still finishes its video" : " workers still finish their videos") : ". No worker is busy") : num(n) + (n === 1 ? " worker" : " workers") + (some ? ", " + num(some) + " paused" : ""); const [text, main] = $("crew").children;
+  if (text.textContent !== said) text.textContent = said; main.textContent = all ? "Resume all" : "Pause all"; main.title = all ? "" : "Every worker finishes its video and then takes no other one"; main.onclick = () => pause("*", !all, main);
+  const box = $("now"), key = r => r.idle ? "idle " + r.worker : r.node + " " + r.started, stop = (c, r) => { const o = own(r); c.said.textContent = r.idle ? "" : all || o ? "Pauses after this video" : ""; c.stop.hidden = !!all; c.stop.textContent = o ? "Resume" : r.idle ? "Pause" : "Pause after this video"; c.stop.onclick = () => pause(r.worker, !o, c.stop); };
+  for (const [k, c] of cards) if (!list.some(r => key(r) === k)) { c.box.remove(); cards.delete(k); }
+  if (!list.length) return box.replaceChildren(el("section", "", el("p", "", "No worker is busy."))); if (!cards.size) box.replaceChildren();
+  list.forEach((r, i) => {
+    let c = cards.get(key(r)); if (!c && r.idle) { c = { time: el("span"), text: el("p"), said: el("span"), stop: el("button", "link") }; c.box = el("section", "idle", el("header", "", el("b", "", r.node), c.time), c.text, el("div", "pause", c.said, c.stop)); cards.set(key(r), c); }
+    if (r.idle) { const t = own(r) || all; if (box.children[i] !== c.box) box.insertBefore(c.box, box.children[i] || null); c.time.textContent = t ? "paused" : "waiting"; c.text.textContent = t ? "Takes no new video since " + clock(t) + "." : "Has nothing to do right now."; return stop(c, r); }
+    if (!c) { c = { time: el("span"), name: el("button", "name link"), meta: el("small"), step: el("span"), share: el("b"), bar: el("i"), chain: el("ol", "chain", ...CHAIN.map((x, i) => el("li", PHASE[i], x[0]))), said: el("span"), stop: el("button", "link") }; c.meter = el("div", "meter", c.bar); c.box = el("section", "", el("header", "", el("b", "", r.node), c.time), c.name, c.meta, el("div", "doing", c.step, c.share), c.meter, c.chain, el("div", "pause", c.said, c.stop)); cards.set(key(r), c); } stop(c, r);
     if (box.children[i] !== c.box) box.insertBefore(c.box, box.children[i] || null);
     const tried = (r.tried || []).map(t => t.crf).filter((x, i, a) => a.indexOf(x) === i), here = at(r); c.box.className = phase(r);
     c.time.replaceChildren(...(D.now - r.seen > 300 ? [el("span", "mark warn", "last sign " + ago(r.seen))] : ["for " + span(D.now - r.started)])); c.name.textContent = c.name.title = short(r.name); c.name.onclick = () => about(r.id); c.meta.textContent = [r.height && r.height + "p", r.codec, r.duration && span(r.duration), r.size && bytes(r.size), tried.length && "tried CRF " + tried.join(", ")].filter(Boolean).join(" · ");
@@ -178,8 +190,10 @@ function chart() {
 function why() {
   const R = D.reasons, top = Math.max(1, ...R.map(r => r.n)); $("why").replaceChildren(R.length ? el("div", "rows", ...R.flatMap(r => { const i = el("i"); i.style.width = 100 * r.n / top + "%"; return [el("span", "", r.why), i, el("span", "", num(r.n))]; })) : el("p", "", "Nothing skipped yet."));
 }
+let asking = 0;
 async function load() {
-  try { const r = await fetch("api/overview"); if (!r.ok) throw new Error("the server answered " + r.status); D = await r.json(); show(); $("fresh").textContent = "as of " + new Date(D.now * 1000).toLocaleTimeString("en-GB"); }
+  const mine = ++asking;   // an older answer must not undo what a newer one said
+  try { const r = await fetch("api/overview"); if (!r.ok) throw new Error("the server answered " + r.status); const d = await r.json(); if (mine !== asking) return; D = d; show(); $("fresh").textContent = "as of " + new Date(D.now * 1000).toLocaleTimeString("en-GB"); }
   catch (e) { $("fresh").textContent = "cannot be updated: " + e.message; }
 }
 load(); setInterval(() => { if (!document.hidden) load(); }, 15000); document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); }); let W0 = 0; new ResizeObserver(() => { const w = $("plot").clientWidth; if (D && w !== W0) { W0 = w; chart(); map(); } }).observe($("plot"));

@@ -50,6 +50,7 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 | `scans` | every scan: files and bytes, new, changed, renamed, gone, waiting |
 | `history` | every change of state |
 | `verdicts` | every verdict of a person about a finished video: good or not, where it was noticed, a note |
+| `paused` | workers that take no new video, by host name. `*` is all of them |
 | `programs` | every worker and publisher: version, last sign of life, what it is doing, free space |
 
 Only `published` counts as saved space. Its key is the token of the try, so a repeated step, a crash or a rescan cannot count a file twice. The same lines are in `published.jsonl` in the staging folder, and the publisher fills the table from there after the database was lost. It is the sum of everything that was ever done: a file that somebody brought back and that was replaced again is in there twice. What is saved right now follows from the files in state `done`.
@@ -65,6 +66,8 @@ python3 web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--p
 In the image: `--entrypoint python3 IMAGE /app/web.py ...`
 
 The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. Every square is a video, in the order of the queue. A click on it shows everything that is known about the video. The page updates itself.
+
+"Pause all", or pausing a single worker, lets it finish its video and then take no other one, until somebody resumes it. A restart or an update does not change that.
 
 ![The start page, with invented data](docs/overview.png)
 

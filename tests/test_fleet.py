@@ -1,7 +1,7 @@
 """Workers and publisher with a real Postgres: every single trouble on its own, then all at once. Encoding is faked. Usage: test_fleet.py DIR [seconds of chaos] [seed]
 ONLY=chaos runs just the last part, ONLY=REGEX just these cases, so that parts can run side by side in different folders.
 Needs psycopg, and AV1_REENCODE_PG with the folder of the Postgres programs. AV1_REENCODE_PGDATA puts the database somewhere else than DIR, when that is on NFS."""
-import hashlib, json, os, random, re, shutil, signal, subprocess, sys, time
+import hashlib, json, os, random, re, shutil, signal, socket, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT)
 import fleet, job, media as M, swap
@@ -291,8 +291,20 @@ def another_file_with_the_same_size_and_date(n):
     F = Farm("same", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once"); z = os.stat(f"{F.lib}/{A}"); q = F.lib + "/a/else.mp4"; open(q, "wb").write(b"GOOD" + random.randbytes(z.st_size - 4)); os.utime(q, ns=(T0, T0)); os.unlink(f"{F.lib}/{A}"); F.go("scan"); check(n, "1 new" in F.out and "0 renamed" in F.out and F.state("a/else.mp4")[0] == "queued", F.out)
 
 @case
+def paused_workers(n):
+    F = Farm("paused", {A: "GOOD", B: "GOOD", "a/three.mp4": "GOOD"}); count = lambda s: int(F.sql(f"SELECT count(*) FROM files WHERE state = '{s}'")[0][0]); doing = lambda: F.sql("SELECT doing FROM programs ORDER BY seen DESC LIMIT 1")[0][0]; me = socket.gethostname()
+    def until(f, s=40):
+        end = time.time() + s
+        while not (r := f()) and time.time() < end: time.sleep(.1)
+        return r
+    F.sql("INSERT INTO paused VALUES ('somebody else')"); w = F.start("work", "--pause", "1", SLOW="3"); check(n + ": only the one that is meant", until(lambda: count("working") == 1)); F.sql("INSERT INTO paused VALUES ('*')")
+    check(n + ": the video is finished, then no other one", until(lambda: doing() == "paused") and (count("ready"), count("working"), count("queued")) == (1, 0, 2), F.sql("SELECT state FROM files")); time.sleep(2.5); check(n + ": still there and waiting", w.poll() is None and count("queued") == 2)
+    w.terminate(); w.wait(20); w = F.start("work", "--pause", "1", SLOW="3"); check(n + ": also after a restart", until(lambda: F.sql("SELECT count(*) FROM programs") == [["2"]]) and until(lambda: doing() == "paused") and not time.sleep(2) and count("queued") == 2)
+    F.sql(f"DELETE FROM paused WHERE worker = '*'; INSERT INTO paused VALUES ('{me}')"); time.sleep(2.5); check(n + ": itself", count("queued") == 2); F.sql(f"DELETE FROM paused WHERE worker = '{me}'"); check(n + ": then it goes on", until(lambda: count("ready") == 3), F.sql("SELECT state FROM files")); w.terminate(); w.wait(20)
+
+@case
 def tables_of_another_version(n):
-    F = Farm("layout", {A: "GOOD"}); F.sql("UPDATE layout SET n = n + 1"); check(n, all(F.go(*q) == 1 and "layout" in F.err for q in (("scan",), ("work", "--once"), ("publish", "--replace", "--once"))), F.err); F.sql("UPDATE layout SET n = 1"); F.sql("DROP TABLE verdicts"); old = F.sql("SELECT * FROM files"); check(n + ": looking does not change them", F.go("publish", "--once") == 0 and F.sql("SELECT n, to_regclass('verdicts') IS NULL FROM layout") == [["1", "t"]], F.err); c = F.go("scan"); check(n + ": the first one is brought up to date", c == 0 and F.sql("SELECT n FROM layout") == [[str(fleet.LAYOUT)]] and F.sql("SELECT count(*) FROM verdicts") == [["0"]] and F.sql("SELECT * FROM files") == old and F.go("work", "--once") == 0 and F.state(A)[0] == "ready", F.err)
+    F = Farm("layout", {A: "GOOD"}); F.sql("UPDATE layout SET n = n + 1"); check(n, all(F.go(*q) == 1 and "layout" in F.err for q in (("scan",), ("work", "--once"), ("publish", "--replace", "--once"))), F.err); F.sql("UPDATE layout SET n = 1"); F.sql("DROP TABLE verdicts, paused"); old = F.sql("SELECT * FROM files"); check(n + ": looking does not change them", F.go("publish", "--once") == 0 and F.sql("SELECT n, to_regclass('verdicts') IS NULL FROM layout") == [["1", "t"]], F.err); c = F.go("scan"); check(n + ": the first one is brought up to date", c == 0 and F.sql("SELECT n FROM layout") == [[str(fleet.LAYOUT)]] and F.sql("SELECT count(*) FROM verdicts") == [["0"]] and F.sql("SELECT * FROM files") == old and F.go("work", "--once") == 0 and F.state(A)[0] == "ready", F.err)
     F.sql("DROP TABLE layout"); check(n + ": from before there were numbers", F.go("scan") == 1 and "layout 0" in F.err, F.err)
 
 @case
