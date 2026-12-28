@@ -4,7 +4,7 @@ web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--port 8080
 
 A browser cannot keep two videos on the same frame. So both versions go into one video, the original above the new one, and the page takes that picture apart again. Below them is a strip with the number of the frame in black and white blocks, so the page knows which frame it shows and can ask for exactly that one without compressing it again.
 There is no login. It has to run behind something that asks for one."""
-import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, stat, sys, threading, time, traceback, urllib.parse
+import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, shutil, stat, sys, threading, time, traceback, urllib.parse
 from fractions import Fraction
 import fleet, job, media as M, swap
 
@@ -210,12 +210,13 @@ class Site:
         """For Prometheus: only numbers, no names."""
         def q(c):
             rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone()["x"]
-            return dict(files=[(f'{{state="{r["state"]}"}}', r["n"]) for r in rows("SELECT s AS state, count(f.id) AS n FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND f.here GROUP BY 1 ORDER BY 1")],
-                        runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT outcome, count(*) AS n FROM runs WHERE outcome IS NOT NULL GROUP BY 1 ORDER BY 1")],
-                        programs=[(f'{{kind="{k}"}}', one(f"SELECT count(*) AS x FROM programs WHERE kind = '{k}' AND seen > now() - interval '5 minutes'")) for k in ("worker", "publisher")],
+            return dict(files=[(f'{{state="{r["state"]}"}}', r["n"]) for r in rows("SELECT s AS state, count(f.id) AS n FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND (f.here OR s = 'attention') GROUP BY 1 ORDER BY 1")],
+                        runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT s AS outcome, count(r.token) AS n FROM unnest(array['ready', 'skipped', 'failed', 'error', 'retry', 'stopped', 'lost']) s LEFT JOIN runs r ON r.outcome = s GROUP BY 1 ORDER BY 1")],
+                        workers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes'"))],
                         waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],
                         saved_bytes_total=[("", one("SELECT coalesce(sum(old_bytes - new_bytes), 0)::bigint AS x FROM published"))], last_scan_timestamp_seconds=[("", one("SELECT coalesce(extract(epoch FROM max(at)), 0)::bigint AS x FROM scans"))])
-        r = dict(self.db(q), stopped=[("", int(os.path.lexists(self.F.stop)))])
+        # listing the folder fails when the storage does, then there are no numbers at all instead of wrong ones
+        r = dict(self.db(q), stopped=[("", int(os.path.basename(self.F.stop) in os.listdir(self.F.root)))], staging_free_bytes=[("", shutil.disk_usage(self.F.root).free)])
         return "".join(f"# TYPE av1_reencode_{k} {'counter' if k.endswith('_total') else 'gauge'}\n" + "".join(f"av1_reencode_{k}{label} {n}\n" for label, n in v) for k, v in r.items())
 
     @staticmethod

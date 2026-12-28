@@ -73,8 +73,9 @@ The start page shows how far it is, what the workers are doing, how much space i
 | Number | When |
 | --- | --- |
 | `av1_reencode_stopped` | 1: the publisher needs somebody to look, the reason is in `STOP` |
-| `av1_reencode_programs{kind="worker"}` | fewer than there should be: workers that gave a sign of life in the last 5 minutes |
-| `av1_reencode_waiting_bytes` | close to 500 GB: the workers are about to pause until the publisher has caught up |
+| `av1_reencode_workers` | fewer than there should be: workers that gave a sign of life in the last 5 minutes |
+| `av1_reencode_waiting_bytes` | close to `--max-staged` (500 GB by default): the workers are about to pause until the publisher has caught up |
+| `av1_reencode_staging_free_bytes` | too little space for the next videos |
 | `av1_reencode_files{state=~"failed\|error\|attention"}` | grows: videos that did not work out |
 | `av1_reencode_last_scan_timestamp_seconds` | too long ago |
 
