@@ -120,8 +120,8 @@ class Cache:
         os.makedirs(self.d, exist_ok=True)
         if os.path.islink(self.d):
             raise RuntimeError(self.d + " must not be a link")
-        for e in list(os.scandir(self.d)):   # left over from last time, only files with names that this program gives
-            if re.fullmatch(r"[0-9a-f]{24}\.(mp4(\.part(\.[xy])?)?|png(\.part)?)", e.name) and e.is_file(follow_symlinks=False):
+        for e in list(os.scandir(self.d)):   # left over from last time, only names that this program gives. Of a link only the link goes
+            if re.fullmatch(r"[0-9a-f]{24}\.(mp4(\.part(\.[xy])?)?|png(\.part)?)", e.name) and not e.is_dir(follow_symlinks=False):
                 os.unlink(e.path)
 
     def get(self, key, ext, make):

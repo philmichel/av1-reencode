@@ -34,7 +34,7 @@ def farm(names):
     subprocess.run([PG + "initdb", "-D", db, "-U", "t", "-A", "trust", "-E", "UTF8", "--no-sync"], check=True, stdout=subprocess.DEVNULL); open(db + "/postgresql.conf", "a").write(f"\nlisten_addresses=''\nunix_socket_directories='{W}'\n")
     subprocess.run([PG + "pg_ctl", "-D", db, "-w", "-l", W + "/pg.log", "start"], check=True, stdout=subprocess.DEVNULL); os.environ.update(PGHOST=W, PGUSER="t", PGDATABASE="postgres"); env = {**os.environ}
     for a in (["scan"], ["work", "--once", "--work", W + "/w"]): subprocess.run([sys.executable, HERE + "/fleet.py", *a, "--library", lib, "--staging", st, "--min-size", "0", "--settle", "0"], check=True, env=env)
-    os.makedirs(W + "/cache/av1-reencode-clips"); [open(f"{W}/cache/av1-reencode-clips/{x}", "w").close() for x in ("0" * 24 + ".mp4", "0" * 24 + ".mp4.part.x", "0" * 24 + ".png.part", "of somebody else.mp4", "1" * 24 + ".mp4.part.old")]; os.makedirs(f"{W}/cache/av1-reencode-clips/{'2' * 24}.mp4")
+    os.makedirs(W + "/cache/av1-reencode-clips"); [open(f"{W}/cache/av1-reencode-clips/{x}", "w").close() for x in ("0" * 24 + ".mp4", "0" * 24 + ".mp4.part.x", "0" * 24 + ".png.part", "of somebody else.mp4", "1" * 24 + ".mp4.part.old")]; os.makedirs(f"{W}/cache/av1-reencode-clips/{'2' * 24}.mp4"); os.symlink("of somebody else.mp4", f"{W}/cache/av1-reencode-clips/{'0' * 24}.png")
     return lib, st, subprocess.Popen([sys.executable, HERE + "/web.py", "--library", lib, "--staging", st, "--cache", W + "/cache", "--listen", "0.0.0.0"], env=env, stdout=open(W + "/web.out", "w"), stderr=open(W + "/web.err", "w"))
 def sql(q): return subprocess.run([PG + "psql", "-qAt", "-c", q], capture_output=True, text=True, check=True).stdout.split()
 def ask(path, body=None, method=None, **h):
