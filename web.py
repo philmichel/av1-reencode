@@ -313,14 +313,13 @@ class Site:
     def pause(self, q):
         """A paused worker finishes its video and takes no other one. '*' is for all of them, and does not change what was said about a single one."""
         w = q.get("worker")
-        if not isinstance(w, str) or type(q.get("paused")) is not bool:
+        if not isinstance(w, str) or not re.fullmatch(r"\*|[A-Za-z0-9._-]{1,253}", w) or type(q.get("paused")) is not bool:
             raise Missing("this needs a worker and an answer")
         def put(c):
-            if not q["paused"]:
-                c.execute("DELETE FROM paused WHERE worker = %s", (w,))
-            elif w == "*" or c.execute("SELECT 1 FROM programs WHERE kind = 'worker' AND regexp_replace(name, '-[0-9]+$', '') = %s", (w,)).fetchone():
+            known = w == "*" or c.execute("SELECT 1 FROM programs WHERE kind = 'worker' AND regexp_replace(name, '-[0-9]+$', '') = %s", (w,)).fetchone()
+            if known and q["paused"]:
                 c.execute("INSERT INTO paused (worker) VALUES (%s) ON CONFLICT DO NOTHING", (w,))
-            else:
+            elif q["paused"] or not c.execute("DELETE FROM paused WHERE worker = %s", (w,)).rowcount and not known:
                 raise Missing("there is no such worker")
         self.db(put)
 

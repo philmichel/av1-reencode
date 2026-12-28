@@ -67,7 +67,7 @@ In the image: `--entrypoint python3 IMAGE /app/web.py ...`
 
 The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. Every square is a video, in the order of the queue. A click on it shows everything that is known about the video. The page updates itself.
 
-"Pause all", or pausing a single worker, lets it finish its video and then take no other one, until somebody resumes it. A restart or an update does not change that.
+"Pause all", or pausing a single worker, lets it finish its video and then take no other one, until somebody resumes it. A restart or an update does not change that, as long as the worker keeps its host name, like in a StatefulSet. Workers older than this page do not know about it and have to be restarted first.
 
 ![The start page, with invented data](docs/overview.png)
 

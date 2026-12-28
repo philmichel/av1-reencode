@@ -297,8 +297,8 @@ def paused_workers(n):
         end = time.time() + s
         while not (r := f()) and time.time() < end: time.sleep(.1)
         return r
-    F.sql("INSERT INTO paused VALUES ('somebody else')"); w = F.start("work", "--pause", "1", SLOW="3"); check(n + ": only the one that is meant", until(lambda: count("working") == 1)); F.sql("INSERT INTO paused VALUES ('*')")
-    check(n + ": the video is finished, then no other one", until(lambda: doing() == "paused") and (count("ready"), count("working"), count("queued")) == (1, 0, 2), F.sql("SELECT state FROM files")); time.sleep(2.5); check(n + ": still there and waiting", w.poll() is None and count("queued") == 2)
+    F.sql("INSERT INTO paused VALUES ('somebody else')"); w = F.start("work", "--pause", "1", SLOW="6"); check(n + ": only the one that is meant", until(lambda: count("working") == 1)); F.sql("INSERT INTO paused VALUES ('*')")
+    check(n + ": the video is finished, then no other one", until(lambda: doing() == "paused") and (count("ready"), count("working"), count("queued")) == (1, 0, 2), F.sql("SELECT state FROM files")); seen = lambda: float(F.sql("SELECT extract(epoch FROM max(seen)) FROM programs")[0][0]); t = seen(); time.sleep(2.5); check(n + ": still there, says so and waits", w.poll() is None and seen() > t + 1 and doing() == "paused" and count("queued") == 2)
     w.terminate(); w.wait(20); w = F.start("work", "--pause", "1", SLOW="3"); check(n + ": also after a restart", until(lambda: F.sql("SELECT count(*) FROM programs") == [["2"]]) and until(lambda: doing() == "paused") and not time.sleep(2) and count("queued") == 2)
     F.sql(f"DELETE FROM paused WHERE worker = '*'; INSERT INTO paused VALUES ('{me}')"); time.sleep(2.5); check(n + ": itself", count("queued") == 2); F.sql(f"DELETE FROM paused WHERE worker = '{me}'"); check(n + ": then it goes on", until(lambda: count("ready") == 3), F.sql("SELECT state FROM files")); w.terminate(); w.wait(20)
 
