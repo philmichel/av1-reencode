@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare</title>
+<style>
+:root { color-scheme: dark; --bg: #161616; --panel: #1f1f1f; --line: #343434; --text: #e8e8e8; --dim: #9a9a9a; --accent: #e8b04a; --good: #6fbf73; --bad: #e0705f; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 300px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+body.wide { grid-template-columns: minmax(0, 1fr); } body.wide aside { display: none; }
+aside { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; }
+aside h1 { font-size: 15px; margin: 0; padding: 12px 14px 8px; }
+#list { list-style: none; margin: 0; padding: 0; }
+#list button { display: block; width: 100%; text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0; background: none; padding: 8px 12px; }
+#list button[aria-current=true] { border-left-color: var(--accent); background: #2a2a2a; }
+#list b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list span { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.good { color: var(--good) !important; } .bad { color: var(--bad) !important; }
+main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+#stage { position: relative; min-height: 0; overflow: hidden; background: #0c0c0c; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: ew-resize; }
+.tag { position: absolute; top: 10px; padding: 2px 9px; border-radius: 4px; background: #000a; pointer-events: none; }
+#ta { left: 10px; } #tb { right: 10px; }
+#msg { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: #000b; pointer-events: none; max-width: 90%; } #msg:empty { display: none; }
+footer { padding: 10px 14px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+#time { position: relative; height: 26px; cursor: pointer; touch-action: none; }
+#time::before { content: ""; position: absolute; inset: 11px 0; background: #484848; border-radius: 2px; }
+#time i { position: absolute; top: 11px; height: 4px; background: #808080; } #pos { position: absolute; top: 5px; width: 3px; height: 16px; margin-left: -1px; background: var(--text); }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; } .gap { flex: 1; }
+button { font: inherit; color: inherit; background: #303030; border: 1px solid #444; border-radius: 5px; padding: 5px 11px; cursor: pointer; } button:hover { background: #3b3b3b; } button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #1a1a1a; }
+#now { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 15em; } #facts { color: var(--dim); font-variant-numeric: tabular-nums; }
+.mark { position: absolute; top: 0; width: 11px; height: 11px; margin-left: -5px; padding: 0; border-radius: 50%; background: #a8a8a8; border: 2px solid var(--panel); } .mark.w { background: var(--accent); } .mark.b { background: var(--bad); }
+#note { display: none; } #note.on { display: flex; } #note input { flex: 1; min-width: 12em; font: inherit; color: inherit; background: #111; border: 1px solid #555; border-radius: 5px; padding: 5px 9px; }
+kbd { font: 11px system-ui, sans-serif; color: var(--dim); margin-left: 5px; } button[aria-pressed=true] kbd { color: #1a1a1a; }
+@media (max-width: 800px) { body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 26dvh minmax(0, 1fr); } aside { border-right: 0; border-bottom: 1px solid var(--line); } kbd { display: none; } }
+</style>
+</head>
+<body>
+<aside><h1 id="count">Videos</h1><ul id="list"></ul></aside>
+<main>
+  <div id="stage"><canvas id="c"></canvas><div class="tag" id="ta"></div><div class="tag" id="tb"></div><div id="msg" role="status"></div></div>
+  <footer>
+    <div id="time"><i id="have"></i><div id="pos"></div></div>
+    <div class="row"><button id="play">Play<kbd>Space</kbd></button><button id="back" title="One frame back">◀<kbd>←</kbd></button><button id="fwd" title="One frame on">▶<kbd>→</kbd></button><span id="now"></span>
+      <button id="wipe">Wipe<kbd>W</kbd></button><button id="sa">Original<kbd>1</kbd></button><button id="sb">New<kbd>2</kbd></button><button id="flip">Switch<kbd>X</kbd></button><span class="gap"></span>
+      <button id="zoom">Fit<kbd>Z</kbd></button><button id="loop">Loop<kbd>L</kbd></button><button id="sound">Sound off<kbd>M</kbd></button><button id="blind" title="Do not show which one is the original">Blind<kbd>B</kbd></button><button id="full">Full screen<kbd>F</kbd></button></div>
+    <div class="row"><button id="weak">Next weak place<kbd>N</kbd></button><span id="facts"></span><span class="gap"></span><button id="good">Looks good<kbd>G</kbd></button><button id="bad">Not good<kbd>H</kbd></button></div>
+    <form class="row" id="note"><input id="text" maxlength="500" placeholder="What did you notice? The current place is saved too."><button>Save</button><button type="button" id="never">Cancel</button></form>
+  </footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), C = $("c"), G = C.getContext("2d", { alpha: false });
+const stage = document.createElement("canvas"), SG = stage.getContext("2d", { alpha: false }), code = document.createElement("canvas"), CG = code.getContext("2d", { willReadFrequently: true });
+const see = { mode: "wipe", x: .5, zoom: 0, px: .5, py: .5 };
+let list = [], cur = null, clip = null, next = null, src = null, k = 0, playing = false, sound = false, loop = false, blind = false, turned = false, turn = 0, place = -1, stills = new Map();
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const x = await r.json().catch(() => ({})); if (!r.ok) throw new Error(x.error || "the server answered " + r.status); return x;
+}
+const say = t => { $("msg").textContent = t || ""; };
+const clock = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") : m) + ":" + (s % 60).toFixed(1).padStart(4, "0"); };
+const size = b => (b / 1e9).toFixed(b < 1e10 ? 2 : 1) + " GB";
+
+/* ---- one clip has both versions in every picture, so nothing here can bring them apart ---- */
+async function load(q) {
+  const m = await api("api/clip?v=" + cur.v + "&" + q), el = document.createElement("video");
+  el.muted = !sound; el.playsInline = true; el.preload = "auto"; el.src = m.url;
+  await new Promise((ok, no) => { el.oncanplay = ok; el.onerror = () => no(new Error("the browser cannot play this clip")); });
+  const c = { m, el }; el.onended = () => { if (clip === c) after(); }; return c;
+}
+function drop(c) { if (c) { c.el.pause(); c.el.removeAttribute("src"); c.el.load(); } }
+
+/* copy the picture first, then read its number and draw both halves from that copy */
+function take(c) {
+  const w = c.el.videoWidth, h = c.el.videoHeight; if (!w) return;
+  if (stage.width !== w || stage.height !== h) { stage.width = w; stage.height = h; }
+  SG.drawImage(c.el, 0, 0);
+  const n = c.m.bits; if (code.width !== n * 4) { code.width = n * 4; code.height = 4; }
+  CG.drawImage(stage, 0, h - c.m.strip * .75, c.m.block * n, c.m.strip / 2, 0, 0, n * 4, 4);
+  const d = CG.getImageData(0, 1, n * 4, 1).data; let f = 0; for (let i = 0; i < n; i++) if (d[(i * 4 + 2) * 4] > 127) f += 2 ** i;
+  k = c.m.first + Math.min(f, c.m.frames - 1); src = { img: stage, k, w, h: (h - c.m.strip) / 2, exact: false }; draw(); where();
+}
+function follow(c) { c.el.requestVideoFrameCallback(() => { if (clip === c && playing) { take(c); follow(c); } }); }
+
+async function go(q, start) {
+  const me = ++turn; if (clip) clip.el.pause(); playing = false; buttons(); say("Preparing …");
+  try {
+    let c = null; const f = q.k; for (const x of [clip, next]) if (x && f !== undefined && f >= x.m.first && f < x.m.first + x.m.frames) c = x;
+    if (!c) c = await load(f !== undefined ? "k=" + f : "t=" + q.t);
+    if (me !== turn) { if (c !== clip && c !== next) drop(c); return; }
+    if (c !== clip) { if (clip !== next) drop(clip); if (c === next) next = null; clip = c; }
+    const at = f !== undefined ? f - c.m.first : Math.max(0, Math.min(c.m.frames - 1, Math.round((q.t - c.m.start) * c.m.fps)));
+    await new Promise(ok => { c.el.requestVideoFrameCallback(ok); c.el.currentTime = (at + .5) / c.m.fps; setTimeout(ok, 1500); });
+    if (me !== turn) return;
+    take(c); say(c.m.sure ? "" : "Both versions may be some frames apart here"); ahead(me); if (start) play(); else exact(k, me);
+  } catch (e) { if (me === turn) say(e.message); }
+}
+/* the first clip of the next video, so that it is ready after the verdict */
+const warmed = new Set();
+function warm() { const v = after_this(cur); if (v && !warmed.has(v)) { warmed.add(v); const p = places(v)[0]; api("api/clip?v=" + v.v + "&t=" + Math.max(0, (p ? p.t : 0) - 1.5)).catch(() => {}); } }
+async function ahead(me) {
+  const c = clip, f = c.m.first + c.m.frames; if (f >= c.m.total || next && next.m.first === f) return;
+  drop(next); next = null;
+  try { const x = await load("k=" + f); if (me === turn && clip === c) { next = x; warm(); } else drop(x); } catch (e) { /* asked for again when it is needed */ }
+}
+function after() {
+  if (loop) { clip.el.currentTime = 0; clip.el.play(); follow(clip); return; }
+  const f = clip.m.first + clip.m.frames; if (f >= clip.m.total) { pause(); return; }
+  if (!next || next.m.first !== f) { go({ k: f }, true); return; }
+  drop(clip); clip = next; next = null; clip.el.muted = !sound; clip.el.play(); follow(clip); ahead(turn);
+}
+function play() {
+  if (!clip) return; if (k < clip.m.first || k >= clip.m.first + clip.m.frames || src && src.exact && Math.abs(k - clip.m.first - clip.el.currentTime * clip.m.fps) > 1.5) { go({ k }, true); return; }
+  playing = true; clip.el.muted = !sound; follow(clip); clip.el.play().catch(e => { playing = false; say(e.message); buttons(); }); buttons();
+}
+function pause() { if (!clip) return; playing = false; clip.el.pause(); buttons(); exact(k, turn); }
+
+/* paused: the very same frame of both files again, this time without any loss */
+function still(f) {
+  if (!stills.has(f)) {
+    const p = (async () => { const r = await fetch("api/still?v=" + cur.v + "&k=" + f); if (!r.ok) throw new Error("this frame cannot be shown"); return createImageBitmap(await r.blob()); })();
+    p.catch(() => stills.delete(f)); stills.set(f, p); if (stills.size > 12) { const [a, b] = stills.entries().next().value; stills.delete(a); b.then(x => { if (!src || src.img !== x) x.close(); }, () => {}); }
+  }
+  return stills.get(f);
+}
+async function exact(f, me, dir) {
+  try {
+    const x = await still(f); if (playing || k !== f || me !== turn) return;
+    src = { img: x, k: f, w: x.width, h: x.height / 2, exact: true }; draw(); where(); if (dir && f + dir >= 0 && f + dir < clip.m.total) still(f + dir).catch(() => {});
+  } catch (e) { if (k === f && me === turn) say(e.message); }
+}
+function step(d) { if (!clip) return; if (playing) { pause(); return; } const f = Math.max(0, Math.min(clip.m.total - 1, k + d)); if (f === k) return; k = f; where(); exact(f, turn, d); }
+
+/* ---- drawing ---- */
+function box() {
+  const m = clip.m, w = m.w * m.sar, h = m.h, z = see.zoom || Math.min(C.width / w, C.height / h), dw = w * z, dh = h * z;
+  const put = (room, d, p) => d <= room ? (room - d) / 2 : Math.max(room - d, Math.min(0, room / 2 - p * d)), x = put(C.width, dw, see.px), y = put(C.height, dh, see.py), l = Math.max(0, x), r = Math.min(C.width, x + dw);
+  return { x, y, dw, dh, z, l, r, line: l + see.x * (r - l) };
+}
+function draw() {
+  const R = devicePixelRatio || 1, w = Math.round($("stage").clientWidth * R), h = Math.round($("stage").clientHeight * R); if (C.width !== w || C.height !== h) { C.width = w; C.height = h; }
+  G.fillStyle = "#0c0c0c"; G.fillRect(0, 0, w, h); if (!src || !clip) return;
+  const b = box(), half = s => G.drawImage(src.img, 0, (s ^ turned) * src.h, src.w, src.h, b.x, b.y, b.dw, b.dh); G.imageSmoothingEnabled = b.z * clip.m.w / src.w < 2; G.imageSmoothingQuality = "high";
+  half(see.mode === "b" ? 1 : 0);
+  if (see.mode === "wipe") { G.save(); G.beginPath(); G.rect(b.line, 0, w, h); G.clip(); half(1); G.restore(); G.fillStyle = "#fff"; G.fillRect(Math.round(b.line) - R / 2, Math.max(0, b.y), R, Math.min(h, b.dh)); }
+  $("ta").style.visibility = see.mode === "b" ? "hidden" : ""; $("tb").style.visibility = see.mode === "a" ? "hidden" : "";
+}
+function where() {
+  if (!clip) return; const m = clip.m; $("pos").style.left = 100 * k / Math.max(1, m.total - 1) + "%"; $("have").style.left = 100 * m.first / m.total + "%"; $("have").style.width = 100 * m.frames / m.total + "%";
+  $("now").textContent = clock(k / m.fps) + " · frame " + k + (playing ? "" : src && src.exact && src.k === k ? " · exact" : " · loading");
+}
+function name(s) { return blind ? "AB"[s] : ["Original", "New"][s ^ turned]; }
+function buttons() {
+  const set = (id, t, on) => { const b = $(id), q = b.querySelector("kbd"); b.textContent = t; if (q) b.append(q); if (on !== undefined) b.setAttribute("aria-pressed", on); };
+  set("play", playing ? "Pause" : "Play"); set("wipe", "Wipe", see.mode === "wipe"); set("sa", name(0), see.mode === "a"); set("sb", name(1), see.mode === "b"); $("ta").textContent = name(0); $("tb").textContent = name(1);
+  set("zoom", see.zoom ? Math.round(see.zoom * 100) + " %" : "Fit"); set("loop", "Loop", loop); set("blind", "Blind", blind); const no = clip && !clip.m.sound; set("sound", no ? "No sound" : sound ? "Sound on" : "Sound off", sound && !no);
+  C.style.cursor = see.zoom ? "grab" : see.mode === "wipe" ? "ew-resize" : "default";
+}
+function look(m) { see.mode = m; buttons(); draw(); }
+function flip() { look(see.mode === "a" ? "b" : "a"); }
+function zoom(z, e) {
+  if (!clip) return; const R = devicePixelRatio || 1, b = box();
+  if (e) { const x = e.offsetX * R, y = e.offsetY * R, u = (x - b.x) / b.dw, v = (y - b.y) / b.dh, w = clip.m.w * clip.m.sar * z, h = clip.m.h * z; see.px = u + (C.width / 2 - x) / w; see.py = v + (C.height / 2 - y) / h; }
+  see.zoom = z; if (!z) see.px = see.py = .5; keep(); buttons(); draw();
+}
+function keep() { const b = box(), f = (p, room, d) => d <= room ? .5 : Math.max(room / 2 / d, Math.min(1 - room / 2 / d, p)); see.px = f(see.px, C.width, b.dw); see.py = f(see.py, C.height, b.dh); }
+
+/* ---- the list, the weak places, the verdict ---- */
+function places(v) {
+  const x = v.scenes.map((s, i) => ({ t: s.low ?? s.at, what: "Scene " + (i + 1) + (s.score == null ? "" : ", score " + s.score), rank: s.score ?? 99, kind: "" }));
+  if (v.vmaf_worst_at != null) x.push({ t: v.vmaf_worst_at, what: "Worst second, VMAF " + Math.round(v.vmaf_worst_second), rank: 0, kind: "w" });
+  if (v.frame_worst_at != null) x.push({ t: v.frame_worst_at, what: "Worst single frame, " + Math.round(v.frame_worst) + " dB", rank: 1, kind: "b" });
+  return x.sort((a, b) => a.rank - b.rank);
+}
+function jump(i) { const p = cur.places[i]; if (!p) return; place = i; $("facts").textContent = p.what + " at " + clock(p.t); go({ t: Math.max(0, p.t - 1.5) }, true); }
+function after_this(v) { const i = list.indexOf(v); return [...list.slice(i + 1), ...list.slice(0, i)].find(x => x.good === null); }
+function show() {
+  const open = list.filter(v => v.good === null).length; $("count").textContent = list.length ? open + " of " + list.length + " to look at" : "Nothing finished yet";
+  $("list").replaceChildren(...list.map(v => {
+    const b = document.createElement("button"), n = document.createElement("b"), s = document.createElement("span"), l = document.createElement("li"); n.textContent = v.name.split("/").pop(); b.title = v.name;
+    s.textContent = (v.good === null ? "" : v.good ? "✓ good · " : "✗ not good · ") + size(v.old_bytes) + " → " + size(v.new_bytes) + " · " + v.height + "p · lowest " + Math.round(v.score_low); s.className = v.good === null ? "" : v.good ? "good" : "bad";
+    b.append(n, s); b.setAttribute("aria-current", cur === v); b.onclick = () => { b.blur(); choose(v); }; l.append(b); return l;
+  }));
+}
+function choose(v) {
+  turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); draw(); show(); buttons();
+  $("time").querySelectorAll(".mark").forEach(x => x.remove());
+  cur.places.forEach((p, i) => { const m = document.createElement("button"); m.className = "mark " + p.kind; m.style.left = 100 * p.t / v.duration + "%"; m.title = p.what + " at " + clock(p.t); m.setAttribute("aria-label", m.title); m.onclick = e => { e.stopPropagation(); m.blur(); jump(i); }; $("time").append(m); });
+  if (cur.places.length) jump(0); else go({ t: 0 }, true);
+}
+async function verdict(good, note) {
+  if (!cur) return; const v = cur;
+  try {
+    await api("api/verdict", { v: v.v, good, blind, note, place: clip ? k / clip.m.fps : null }); v.good = good; $("note").classList.remove("on"); $("text").value = "";
+    const n = after_this(v); if (n) choose(n); else { show(); say("Saved. That was the last one."); }
+  } catch (e) { say("Not saved: " + e.message); }
+}
+function ask() { if (!cur) return; if (playing) pause(); $("note").classList.add("on"); $("text").focus(); }
+
+/* ---- keys and mouse ---- */
+const does = {
+  play: () => playing ? pause() : play(), back: () => step(-1), fwd: () => step(1), wipe: () => look("wipe"), sa: () => look("a"), sb: () => look("b"), flip, zoom: () => { const z = [0, 1, 2, 4]; zoom(z[(z.indexOf(see.zoom) + 1) % 4]); },
+  loop: () => { loop = !loop; buttons(); }, sound: () => { sound = !sound; if (clip) clip.el.muted = !sound; buttons(); }, blind: () => { blind = !blind; turned = blind && Math.random() < .5; buttons(); draw(); },
+  full: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); }, weak: () => { if (cur && cur.places.length) jump((place + 1) % cur.places.length); }, good: () => verdict(true), bad: ask };
+for (const [id, f] of Object.entries(does)) $(id).onclick = () => { $(id).blur(); f(); };
+const keys = { " ": "play", ArrowLeft: "back", ArrowRight: "fwd", w: "wipe", 1: "sa", 2: "sb", x: "flip", z: "zoom", l: "loop", m: "sound", b: "blind", f: "full", n: "weak", g: "good", h: "bad" };
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.target.id === "text") { if (e.key === "Escape") $("never").click(); return; }
+  if (e.shiftKey && clip && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); go({ k: Math.max(0, Math.min(clip.m.total - 1, k + Math.round((e.key === "ArrowLeft" ? -2 : 2) * clip.m.fps))) }, playing); return; }
+  const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (f && !(e.repeat && f !== "back" && f !== "fwd")) { e.preventDefault(); does[f](); }
+});
+$("note").onsubmit = e => { e.preventDefault(); verdict(false, $("text").value); }; $("never").onclick = () => { $("note").classList.remove("on"); $("text").blur(); };
+let drag = null;
+C.onpointerdown = e => { if (!clip) return; const R = devicePixelRatio || 1, b = box(), line = see.mode === "wipe" && (!see.zoom || Math.abs(e.offsetX * R - b.line) < 24 * R); drag = { line, x: e.offsetX, y: e.offsetY }; C.setPointerCapture(e.pointerId); if (line) C.onpointermove(e); };
+C.onpointermove = e => {
+  if (!drag || !clip) return; const R = devicePixelRatio || 1, b = box();
+  if (drag.line) see.x = Math.max(0, Math.min(1, (e.offsetX * R - b.l) / (b.r - b.l))); else if (see.zoom) { see.px -= (e.offsetX - drag.x) * R / b.dw; see.py -= (e.offsetY - drag.y) * R / b.dh; keep(); } else return;
+  drag.x = e.offsetX; drag.y = e.offsetY; draw();
+};
+C.onpointerup = C.onpointercancel = () => { drag = null; };
+C.addEventListener("wheel", e => { e.preventDefault(); if (!clip) return; const fit = Math.min(C.width / clip.m.w / clip.m.sar, C.height / clip.m.h), z = Math.min(8, (see.zoom || fit) * 2 ** (-e.deltaY / 300)); zoom(z <= fit * 1.02 ? 0 : z, e); }, { passive: false });
+$("time").onclick = e => { if (clip) { const r = $("time").getBoundingClientRect(); go({ k: Math.round((e.clientX - r.left) / r.width * (clip.m.total - 1)) }, playing); } };
+new ResizeObserver(draw).observe($("stage"));
+document.addEventListener("fullscreenchange", () => document.body.classList.toggle("wide", !!document.fullscreenElement));
+
+buttons(); api("api/videos").then(x => { list = x; show(); if (list.length) choose(list[0]); }, e => say(e.message));
+</script>
+</body>
+</html>

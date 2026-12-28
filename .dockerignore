@@ -1,5 +1,6 @@
 *
 !*.py
+!page.html
 !requirements.txt
 !LICENSE
 !tests

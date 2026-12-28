@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [swap] [queue] [media]   all tests of these groups, or of every group. Made for the image from the "test" stage of the Dockerfile.
+# run.sh [swap] [queue] [media] [web]   all tests of these groups, or of every group. Made for the image from the "test" stage of the Dockerfile.
 # SCRATCH is the folder for temporary files, CHAOS the seconds of random kills in the queue test, SHARDS and PARALLEL how much runs side by side.
 set -u; cd "$(dirname "$0")" || exit 1
 t=$(mktemp -d -p "${SCRATCH:-/tmp}"); trap 'rm -rf "$t"' EXIT; bad=0; names=(); pids=()
@@ -12,7 +12,7 @@ finish() {
   done; names=(); pids=()
 }
 small() { if [ "$(nproc)" -lt 8 ]; then finish; fi; }   # one after another on a small machine, the tests have time limits
-[ $# = 0 ] && set -- swap queue media
+[ $# = 0 ] && set -- swap queue media web
 for group; do
   s=$SECONDS
   case $group in
@@ -29,6 +29,9 @@ for group; do
   media)
     start tools python3 test_tools.py "$t/tools"; start watch python3 test_watch.py "$t/watch"; finish
     start media python3 test_media.py "$t/media" "${ONLY:-}"; finish ;;
+  web)
+    start frames python3 test_web.py "$t/frames" frames; small
+    start server python3 test_web.py "$t/server" server; finish ;;
   *) echo "unknown group $group"; exit 2 ;;
   esac
   echo "$group took $((SECONDS - s)) s"
