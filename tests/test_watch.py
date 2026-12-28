@@ -45,10 +45,10 @@ job.search = only_search
 try: job.process(avi, W + "/w", job.Rules(min_size=0), lambda m: None)
 except M.Skip as e: check("only the search", str(e) == "enough", e)
 F = frames(); at = [F.index(frames("-ss", f"{x:.3f}", "-t", "1")[0]) for x in got[4:]]; want = [x[0] // M.group(25) * M.group(25) for x in job.final_pictures(dict(dur=90, fps=25), len(F))]; check("every final scene starts with its group", len(set(F)) == len(F) == 2250 and sorted(at) == want and len(want) == 4, (at, want, len(set(F))))
-def small(*a): raise M.Failed("saves only 27%")
-job.verify, job.search, w3 = small, lambda *a: (40, None), job.Watch()   # a finished video that is not worth it
-try: job.process(video, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w3)
-except M.Failed: pass
+job.search, w3, why = lambda *a: (40, None), job.Watch(), ""   # a finished video that is not worth it
+try: job.process(video, W + "/w", job.Rules(min_size=0, saving=.9999), lambda m: None, watch=w3)
+except M.Skip as e: why = str(e)
+check("a finished video that is too big stays as it is, nothing went wrong", re.fullmatch(r"would save too little \(the finished file needs \d+%\)", why), why)
 q = w3.facts.get("tried", []); check("size of a video that was not good enough", len(q) == 1 and (q[0]["crf"], q[0]["score"], q[0]["scenes"]) == (40, None, "all") and 0 < q[0]["size"] < 1, q)
 check("over at the end", w.now()["step"] is None and not os.listdir(W + "/w")); w2 = job.Watch()
 try: job.process(__file__, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w2)

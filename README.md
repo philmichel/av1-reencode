@@ -88,7 +88,7 @@ Both versions are always on the same frame, because the page gets them as one vi
 
 ## States
 
-queued, working, ready, publishing, then done, skipped (not suitable), failed (a check did not pass), error (three technical problems) or attention (somebody has to look).
+queued, working, ready, publishing, then done, skipped (not suitable, or it would save too little), failed (a check did not pass), error (three technical problems) or attention (somebody has to look).
 
 ## Where to run it
 
