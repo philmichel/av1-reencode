@@ -198,7 +198,7 @@ def one(kind, name):
 if __name__ == "__main__":
     if len(sys.argv) > 4 and sys.argv[3] == "--sab":
         job.mux = sab(sys.argv[4]); ok, m = one("sab", sys.argv[4]); print(m); sys.exit(not ok)
-    J = [("good", n) for n in GOOD] + [("skip", n) for n in SKIP] + [("sab", n) for n in SAB]; J = [x for x in J if re.search(ONLY, " ".join(x))]; k, n = map(int, os.environ.get("PART", "0/1").split("/")); J = J[k::n]
+    J = [("good", n) for n in GOOD] + [("skip", n) for n in SKIP] + [("sab", n) for n in SAB]; J = [x for x in J if re.search(ONLY, " ".join(x))]; k, n = map(int, os.environ.get("PART", "0/1").split("/")); assert 0 <= k < n; J = J[k::n]
     def go(x):
         if x[0] == "sab": q = subprocess.run([sys.executable, __file__, W, "", "--sab", x[1]], capture_output=True, text=True); return q.returncode == 0, (q.stdout + q.stderr[-400:]).strip()
         return one(*x)
