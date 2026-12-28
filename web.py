@@ -1,6 +1,6 @@
 """A page for comparing finished videos with their originals. It reads the library and the staging folder and writes only one thing, the verdict of the person who looks.
 
-web.py --library DIR --staging DIR --cache DIR [--port 8080]
+web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--port 8080]
 
 A browser cannot keep two videos on the same frame. So both versions go into one video, the original above the new one, and the page takes that picture apart again. Below them is a strip with the number of the frame in black and white blocks, so the page knows which frame it shows and can ask for exactly that one without compressing it again.
 There is no login. It has to run behind something that asks for one."""
@@ -50,8 +50,9 @@ class Pair:
             raise Missing("no picture found")
         return min(x)
 
-    def at(self, k):
-        return bisect.bisect_left(self.times, k - .5 / self.fps)
+    def at(self, t):
+        """The frame closest to second t."""
+        i = min(len(self.times) - 1, bisect.bisect_left(self.times, t)); return i - (i > 0 and t - self.times[i - 1] < self.times[i] - t)
 
     def seek(self, side, k):
         """Where to jump to, and how long after that the wanted frame comes. The moment lies between frame k - 1 and frame k, so that k is the first one to come."""
@@ -115,7 +116,7 @@ def beside(a, b, most=12, size=64 * 36):
 class Cache:
     """Files that are made once. Two requests for the same one wait for each other, the oldest ones go first."""
     def __init__(self, folder):
-        self.d, self.lock, self.busy, self.info = os.path.join(folder, "compare"), threading.Lock(), collections.defaultdict(threading.Lock), {}
+        self.d, self.lock, self.busy, self.info = os.path.join(folder, "av1-reencode-clips"), threading.Lock(), collections.defaultdict(threading.Lock), {}
         shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
 
     def get(self, key, ext, make):
@@ -327,11 +328,11 @@ def main():
     A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ("library", "staging", "cache"):
         A.add_argument("--" + k, required=True)
-    A.add_argument("--port", type=int, default=8080); x = A.parse_args(); c = os.path.realpath(x.cache)
+    A.add_argument("--listen", default="127.0.0.1", help="address of this machine, 0.0.0.0 for all of them"); A.add_argument("--port", type=int, default=8080); x = A.parse_args(); c = os.path.realpath(x.cache)
     if any(os.path.commonpath([c, os.path.realpath(d)]) == os.path.realpath(d) for d in (x.library, x.staging)):
         sys.exit("the cache gets emptied at every start, it must not be inside the library or the staging folder")
     s = Site(x); farm = s.F.farm(same_path=False); s.db(lambda c: fleet.setup(c, farm)); Handler.site = s
-    print("ready", flush=True); Server(("", x.port), Handler).serve_forever()
+    print("ready", flush=True); Server((x.listen, x.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ def farm(names):
     subprocess.run([PG + "initdb", "-D", db, "-U", "t", "-A", "trust", "-E", "UTF8", "--no-sync"], check=True, stdout=subprocess.DEVNULL); open(db + "/postgresql.conf", "a").write(f"\nlisten_addresses=''\nunix_socket_directories='{W}'\n")
     subprocess.run([PG + "pg_ctl", "-D", db, "-w", "-l", W + "/pg.log", "start"], check=True, stdout=subprocess.DEVNULL); os.environ.update(PGHOST=W, PGUSER="t", PGDATABASE="postgres"); env = {**os.environ}
     for a in (["scan"], ["work", "--once", "--work", W + "/w"]): subprocess.run([sys.executable, HERE + "/fleet.py", *a, "--library", lib, "--staging", st, "--min-size", "0", "--settle", "0"], check=True, env=env)
-    return lib, st, subprocess.Popen([sys.executable, HERE + "/web.py", "--library", lib, "--staging", st, "--cache", W + "/cache"], env=env, stdout=open(W + "/web.out", "w"), stderr=open(W + "/web.err", "w"))
+    return lib, st, subprocess.Popen([sys.executable, HERE + "/web.py", "--library", lib, "--staging", st, "--cache", W + "/cache", "--listen", "0.0.0.0"], env=env, stdout=open(W + "/web.out", "w"), stderr=open(W + "/web.err", "w"))
 def sql(q): return subprocess.run([PG + "psql", "-qAt", "-c", q], capture_output=True, text=True, check=True).stdout.split()
 def ask(path, body=None, method=None, **h):
     c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=60); c.request(method or ("POST" if body is not None else "GET"), path, json.dumps(body) if isinstance(body, (dict, list)) else body, {k.replace("_", "-"): v for k, v in h.items()}); r = c.getresponse(); b = r.read(); c.close()
@@ -51,7 +51,7 @@ def server():
         open(W + "/c.mp4", "wb").write(b); q = numbers(W + "/c.mp4", 640, 736, [(20, 40, 14, 0), (380, 40, 14, 0), (728, 32, 12, 0)], 0, 0); check("its frames", [x[0] for x in q] == [x[1] for x in q] == list(range(240, 480)) and [x[2] for x in q] == list(range(240)), q[:3])
         s, h, b = ask(f"/api/still?v={V}&k=345"); open(W + "/s.png", "wb").write(b); check("a still", s == 200 and h["Content-Type"] == "image/png" and numbers(W + "/s.png", 640, 720, [(20, 40, 14, 0), (380, 40, 14, 0)], 0, 0) == [[345, 345]], (s, b[:100]))
         with ThreadPoolExecutor(8) as ex: r = list(ex.map(lambda i: ask(f"/api/clip?v={V}&k=1900")[2], range(8)))
-        check("many ask for the same clip", all(x == r[0] and x.get("frames") == 239 for x in r) and len(os.listdir(W + "/cache/compare")) == 3, (r[:2], os.listdir(W + "/cache/compare")))
+        check("many ask for the same clip", all(x == r[0] and x.get("frames") == 239 for x in r) and len(os.listdir(W + "/cache/av1-reencode-clips")) == 3, (r[:2], os.listdir(W + "/cache/av1-reencode-clips")))
         bad = [f"/api/still?v={V}&k=1919", f"/api/still?v={V}&k=-1", "/api/clip?v=" + "0" * 16 + "-" + "0" * 16, "/api/clip?v=../../x", "/media/../../db/PG_VERSION", "/media/x.mp4", "/web.py", "/nothing"]; check("what is not there", all(ask(b)[0] in (404, 500) for b in bad) and all(ask(b)[0] == 404 for b in bad[3:]), [ask(b)[0] for b in bad])
         N = dict(v=V, good=False, k=105, blind=True, note="soft  "); check("a verdict only from this page", ask("/api/verdict", N)[0] == ask("/api/verdict", N, Content_Type="text/plain")[0] == ask("/api/verdict", N, **J, Sec_Fetch_Site="cross-site")[0] == 403 and sql("SELECT count(*) FROM verdicts") == ["0"])
         check("a damaged verdict", ask("/api/verdict", "{", **J)[0] == ask("/api/verdict", [1], **J)[0] == 400 and ask("/api/verdict", {**N, "good": 1}, **J)[0] == ask("/api/verdict", {**N, "v": "0" * 16 + "-" + "0" * 16}, **J)[0] == 404 and sql("SELECT count(*) FROM verdicts") == ["0"])
@@ -66,7 +66,7 @@ def server():
 def one(name):
     d = f"{W}/{name}.d"; os.makedirs(d); o, n = f"{d}/{name}", f"{d}/new"; KINDS[name](o)
     M.run([M.FF + "ffmpeg", "-v", "error", "-y", "-i", o, "-map", "0:V:0", "-map", "0:a:0?", "-fps_mode", "passthrough", "-c:v", "libsvtav1", "-preset", "10", "-crf", "6", "-pix_fmt", "yuv420p10le", "-c:a", "aac", "-f", "mp4", n])
-    p = web.Pair(o, n); total = len(p.times); L = 200; check(f"{name}: every frame is found by its stored time", all(p.at(round(x, 3)) == i for i, x in enumerate(p.times))); said = []; t = 0
+    p = web.Pair(o, n); total = len(p.times); L = 200; check(f"{name}: every frame is found by its time, also by a stored one that was rounded", all(p.at(round(x, 3)) == i for i, x in enumerate(p.times))); said = []; t = 0
     turned = name.startswith("rotated"); top = [(20, 40, 14, 0), (380, 40, 14, 0)] if not turned else [(340, 40, 14, 15), (700, 40, 14, 15)]
     for k in (0, 1, 317, total // 2 + 3, total - 60):
         s = time.time(); c = p.clip(k, min(L, total - k), f"{d}/c{k}.mp4"); t = max(t, time.time() - s); q = numbers(f"{d}/c{k}.mp4", 640, 736, [*top, (728, 32, 12, 0)], 0, 0)
