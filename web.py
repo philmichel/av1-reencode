@@ -153,7 +153,7 @@ class Cache:
 
 class Site:
     def __init__(self, x):
-        self.F = fleet.Folder(x.staging, x.library); self.cache = Cache(x.cache); self.pairs, self.shifts, self.lock = {}, collections.defaultdict(dict), threading.Lock(); self.local = threading.local()
+        self.F = fleet.Folder(x.staging, x.library); self.max_staged = x.max_staged * 1e9; self.cache = Cache(x.cache); self.pairs, self.shifts, self.lock = {}, collections.defaultdict(dict), threading.Lock(); self.local = threading.local()
 
     def db(self, fn):
         if not hasattr(self.local, "db"):
@@ -193,10 +193,11 @@ class Site:
             r = dict(now=w["now"], window=w["w"], states=rows("SELECT state, count(*) AS n, sum(size)::float AS size FROM files WHERE here GROUP BY 1"), finished=one(f"SELECT count(*) AS n, {sizes} {ready}"),
                         handled=one(f"SELECT coalesce(sum(coalesce((r.facts->>'old_bytes')::float, f.size)), 0)::float AS x FROM runs r LEFT JOIN files f USING (id) WHERE r.outcome IN ('ready', 'skipped', 'failed') AND r.ended {recent}")["x"],
                         saved=one(f"SELECT coalesce(sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float), 0) AS x {ready} AND r.ended {recent}")["x"],
+                        staged=dict(one(f"SELECT coalesce(sum((result->>'new_bytes')::float), 0) AS size FROM files WHERE state IN {fleet.HELD}"), max=self.max_staged, new=one(f"SELECT coalesce(sum((r.facts->>'new_bytes')::float), 0) AS x {ready} AND r.ended {recent}")["x"]),
                         published=one("SELECT count(*) AS n, coalesce(sum(old_bytes - new_bytes), 0)::float AS freed FROM published"), scan=(one(f"SELECT {T('max(at)')} AS at FROM scans") or {}).get("at"), lost=one("SELECT count(*) AS n FROM runs WHERE outcome = 'lost'")["n"],
-                        trouble=rows(f"SELECT id, state, reason, {T('changed')} AS at FROM files WHERE state IN ('failed', 'error', 'attention') ORDER BY changed DESC LIMIT 200"),
+                        trouble=rows(f"SELECT id, state, reason, {T('changed')} AS at, count(*) OVER () AS all FROM files WHERE state IN ('failed', 'error', 'attention') ORDER BY changed DESC LIMIT 200"),
                         reasons=rows(r"SELECT regexp_replace(reason, '( \(|:| around ).*$', '') AS why, count(*) AS n FROM files WHERE here AND state = 'skipped' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
-                        now_running=rows(f"SELECT id, node, step, share, detail, {T('started')} AS started, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, facts->'old_bytes' AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
+                        now_running=rows(f"SELECT id, node, step, share, detail, {T('started')} AS started, {T('since')} AS since, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, coalesce((SELECT size FROM files f WHERE f.token = runs.token), (facts->>'old_bytes')::float) AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
                         hours=rows(f"SELECT {T("date_trunc('hour', r.ended)")} AS at, count(*) AS n, sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float) AS saved {ready} GROUP BY 1 ORDER BY 1"),
                         last=rows(f"""SELECT f.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.state IN ('ready', 'attention') THEN f.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
                         open=one("SELECT count(*) AS n FROM files f WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.token = f.token)")["n"])
@@ -210,7 +211,7 @@ class Site:
         for x in r["last"]:
             q = x.pop("facts"); x.update({k: q.get(k) for k in ("old_bytes", "new_bytes", "score", "score_low", "vmaf_worst_second", "crf", "codec", "height", "duration")})
         for x in (*r["last"], *r["trouble"], *r["now_running"]):
-            x["name"] = self.name(x.pop("id"))
+            x["name"] = self.name(x["id"])
         return r
 
     def place(self, n):
@@ -226,12 +227,12 @@ class Site:
         def q(c):
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); T = lambda x: f"extract(epoch FROM {x})::float"
             f = c.execute(f"""SELECT id, token, size, (mtime_ns / 1e9)::float AS modified, state, reason, result, {T('changed')} AS changed, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v,
-                CASE WHEN state = 'queued' THEN (SELECT count(*) FROM files g WHERE g.here AND g.state = 'queued' AND (g.priority > f.priority OR g.priority = f.priority AND g.id < f.id)) END AS ahead FROM files f WHERE id = %s AND here""", (ident,)).fetchone()
+                CASE WHEN state = 'queued' THEN (SELECT count(*) FROM files g WHERE g.here AND g.state = 'queued' AND g.not_before <= now() AND (g.priority > f.priority OR g.priority = f.priority AND g.id < f.id)) END AS ahead, CASE WHEN state = 'queued' AND not_before > now() THEN {T('not_before')} END AS later FROM files f WHERE id = %s AND here""", (ident,)).fetchone()
             if not f:
                 raise Missing("this video is not there any more")
             return f, c.execute(f"SELECT token, node, {T('started')} AS started, {T('ended')} AS ended, outcome, reason, step, share, detail, facts FROM runs WHERE id = %s OR token = %s ORDER BY runs.started DESC LIMIT 10", (ident, f["token"])).fetchall(), \
                 c.execute(f"SELECT good, place, note, {T('at')} AS at FROM verdicts WHERE token = %s ORDER BY n DESC LIMIT 1", (f["token"],)).fetchone()
-        f, runs, verdict = self.db(q); facts = f.pop("result") or next((r["facts"] for r in runs if r["facts"]), {}); f.pop("token")
+        f, runs, verdict = self.db(q); token = f.pop("token"); facts = f.pop("result") or next((r["facts"] for r in runs if r["token"] == token and r["facts"]), {})   # other runs may have seen an older file
         if not facts.get("codec"):   # no worker has looked at it yet
             with contextlib.suppress(Exception):
                 p = self.F.path(ident); facts = {**facts, **M.facts(p, M.probe(p))} if self.F.inside(p) else facts
@@ -308,7 +309,7 @@ class Site:
         self.db(put)
 
 
-FACTS = "type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frames old_bytes new_bytes times tried".split()
+FACTS = "target type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frames old_bytes new_bytes times tried".split()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -422,7 +423,7 @@ def main():
     A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ("library", "staging", "cache"):
         A.add_argument("--" + k, required=True)
-    A.add_argument("--listen", default="127.0.0.1", help="address of this machine, 0.0.0.0 for all of them"); A.add_argument("--port", type=int, default=8080); x = A.parse_args(); c = os.path.realpath(x.cache)
+    A.add_argument("--listen", default="127.0.0.1", help="address of this machine, 0.0.0.0 for all of them"); A.add_argument("--port", type=int, default=8080); A.add_argument("--max-staged", type=float, default=500, help="GB, the same as for the workers"); x = A.parse_args(); c = os.path.realpath(x.cache)
     if any(os.path.commonpath([c, os.path.realpath(d)]) == os.path.realpath(d) for d in (x.library, x.staging)):
         sys.exit("the cache gets emptied at every start, it must not be inside the library or the staging folder")
     s = Site(x); farm = s.F.farm(same_path=False); s.db(lambda c: fleet.setup(c, farm)); Handler.site = s
