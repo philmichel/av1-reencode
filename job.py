@@ -3,7 +3,7 @@ import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, ma
 from fractions import Fraction
 import media as M, swap
 
-RULES = 1   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
+RULES = 2   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
 RULES_FROM = 1   # the publisher still takes results that were made by these rules
 
 
@@ -78,37 +78,57 @@ def store(out, to, sha):
     swap._sync_dir(os.path.dirname(os.path.abspath(to)))
 
 
-def spots(dur, n, length, shift):
-    """n sample starts spread over the file, away from the first and last 3 %. shift moves the grid so the final check sees other scenes."""
-    a, b = dur * .03, dur * .97 - length
-    return [a + (b - a) * (i + shift) / n for i in range(n)]
+def scenes(dur):
+    return 4 if dur < 600 else 6 if dur < 2400 else 8
 
 
-def search(src, v, t, rules, work, log, watch):
-    length = 8.0
+def final_pictures(t, frames):
+    """Numbers of the pictures that the final check looks at, six from seven seconds of every scene. A video under 80 seconds ends before the last ones."""
+    n = scenes(t["dur"])
+    return [sorted({min(frames - 1, int(frames * (.03 + .94 * (i + .75) / n)) + round(j * float(t["fps"]))) for j in (0, 1.4, 2.8, 4.2, 5.6, 7)}) for i in range(n)]
+
+
+def search(src, p, v, t, rules, work, log, watch):
+    """Two sets of scenes: some to find a CRF, then those of the final check, so that no whole encode is made for nothing."""
     if t["dur"] < 60:
         raise M.Skip("shorter than a minute")
-    n = 4 if t["dur"] < 600 else 6 if t["dur"] < 2400 else 8
-    frames = round(length * float(t["fps"]))
-    at = spots(t["dur"], n, length, .25)
-    rate = t["video_bytes"] / t["packets"]
-    seen = {}
+    fps, n, g = float(t["fps"]), scenes(t["dur"]), M.group(t["fps"]); length = round(8 * fps); rate = t["video_bytes"] / t["packets"]
+    a, b = t["dur"] * .03, t["dur"] * .97 - 8
+    first = [(a + (b - a) * (i + .25) / n, [int(length * x) for x in (.08, .25, .42, .58, .75, .92)], length) for i in range(n)]   # where it starts, pictures to compare, length
 
-    def sample(crf, k):
+    then, final, when = [], final_pictures(t, t["packets"]), t["times"]
+    if len(when) == t["packets"] > final[-1][-1] + max(3, t["packets"] // 1000) + 1:   # otherwise nobody knows exactly which pictures it will be, and only the final check can tell
+        for x in final:   # the encoder works in closed groups. A test encode that starts with a group, and does not end too soon after the last picture, has the same pictures as the whole encode, bit for bit
+            k = x[0] // g * g; at = (when[k - 1] + when[k]) / 2 - float(p["format"].get("start_time") or 0)   # seeking there gives picture k first
+            then.append((max(0, at), [i - k for i in x], min(x[-1] + 1 + 96, t["packets"]) - k))
+
+    def sample(crf, k, at, pick, frames):
         o = f"{work}/s{k}-{crf}.ivf"
-        M.encode(src, v, t["fps"], crf, o, seek=at[k], frames=frames)
-        r = M.score_at(src, o, v, at[k], frames, work), os.path.getsize(o); os.unlink(o)
+        M.encode(src, v, t["fps"], crf, o, seek=at, frames=frames)
+        r = M.score_at(src, o, v, at, pick, work), os.path.getsize(o); os.unlink(o)
         return r
 
-    def trial(crf):
-        watch.step("search", detail=f"crf {crf}")
-        one = lambda k: sample(crf, k)
+    def trial(crf, places, note=""):
+        watch.step("search", detail=f"crf {crf}{note}")
+        one = lambda k: sample(crf, k, *places[k])
         x = [one(k) for k in range(n)] if v["width"] * v["height"] > 4e6 else M.together(one, range(n)); s = [q[0] for q in x]   # a 4K encoder alone needs 6 to 8 GB
-        r = dict(avg=sum(s) / n, low=min(s), ratio=sum(q[1] for q in x) / (rate * frames * n))
-        log(f"crf {crf}: average {r['avg']:.1f}, worst {r['low']:.1f}, video size {r['ratio']:.0%}")
+        r = dict(avg=sum(s) / n, low=min(s), ratio=sum(q[1] for q in x) / (rate * sum(q[2] for q in places)))
+        log(f"crf {crf}{note}: average {r['avg']:.1f}, worst {r['low']:.1f}, video size {r['ratio']:.0%}")
         return r
 
-    return find_crf(trial, rules)
+    return find_both(lambda c: trial(c, first), then and (lambda c: trial(c, then, ", final scenes")), rules)
+
+
+def find_both(first, then, rules):
+    """The highest CRF that is good enough in both sets of scenes."""
+    crf, r = find_crf(first, rules); size = []
+    if not then:
+        return crf, r
+
+    def again(c):
+        x = then(c); size.append(x["ratio"])
+        return {**x, "ratio": x["ratio"] * (1 + r["ratio"] / size[0]) / 2}   # both sets together say more about the size, and the first one should grow like the second
+    return find_crf(again, dataclasses.replace(rules, crf_max=crf))
 
 
 def find_crf(trial, rules):
@@ -349,8 +369,7 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     need(not r.stderr.strip(), "playback errors: " + r.stderr); need(len(shown(crc)[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
     saved = 1 - os.path.getsize(out) / os.path.getsize(src)
     need(saved >= rules.saving, f"saves only {saved:.0%}")
-    k = 4 if t["dur"] < 600 else 6 if t["dur"] < 2400 else 8
-    pick = sorted({min(frames - 1, int(frames * (.03 + .94 * (i + .75) / k)) + round(j * float(t["fps"]))) for i in range(k) for j in (0, 1.4, 2.8, 4.2, 5.6, 7)})
+    groups = final_pictures(t, frames); pick = sum(groups, [])
     watch.step("compare", frames); compare(src, out, v, work, frames, watch.flags()); watch.step("score")
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
     f = [x["metrics"]["vmaf"] for x in json.load(open(f"{work}/v.json"))["frames"]]; os.unlink(f"{work}/v.json")
@@ -360,7 +379,7 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     need(len(os.listdir(f"{work}/r")) == len(os.listdir(f"{work}/d")) == len(pick), "could not read the frames to compare")
     one = M.together(lambda i: M.ssimu2(f"{work}/r/{i}.png", f"{work}/d/{i}.png"), range(1, len(pick) + 1))
     shutil.rmtree(f"{work}/r"); shutil.rmtree(f"{work}/d")
-    s = [sum(one[i:i + 6]) / len(one[i:i + 6]) for i in range(0, len(one), 6)]
+    one = iter(one); s = [sum(next(one) for _ in x) / len(x) for x in groups]
     w = max(1, round(float(t["fps"]) / 6)); worst = min(sum(f[i:i + w]) / len(f[i:i + w]) for i in range(0, max(1, len(f) - w + 1)))
     need(sum(f) / len(f) >= 80 and worst >= 45, f"a broken section: VMAF average {sum(f) / len(f):.0f}, worst second {worst:.0f}")
     k = len(s)
@@ -436,7 +455,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
         if src.endswith(".mkv") and M.linked_chapters(src):
             raise M.Skip("linked or ordered chapters")
         M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)
-        crf, _ = search(src, v, t, rules, work, log, watch)
+        crf, _ = search(src, p, v, t, rules, work, log, watch)
         for attempt in range(3):
             ivf, crc, out = f"{work}/v.ivf", f"{work}/s.crc", f"{work}/out.{target}"
             watch.step("encode", t["packets"], f"crf {crf}"); M.encode(src, v, t["fps"], crf, ivf, crc=crc, progress=watch.flags())

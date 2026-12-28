@@ -61,6 +61,7 @@ Raise these numbers when they apply:
 | SVT-AV1, preset 4, tune 0, 10 bit | At equal quality preset 5 needs 3 % and preset 6 7 % more space |
 | CPU, no GPU | NVENC needs 3 to 7 % more space and crashed on 2 of 36 clips, Intel Arc needs about 46 % more |
 | SVT-AV1 4.3.1 | 15 % less CPU than 4.1.0 at the same size and score |
+| Two sets of scenes, the second one is that of the final check | Before, 7 of 20 whole encodes of long videos were thrown away because the final check looked at scenes that nobody had tried. The rule is the same as then, both sets have to be good enough |
 | The encoder inside ffmpeg | One command less that can fail than a pipe into `SvtAv1EncApp`, same pictures |
 | No denoise, no synthetic grain | They change the picture |
 | SSIMULACRA2 decides, VMAF and PSNR only look for broken parts | A version that viewers rejected had VMAF 96 and SSIMULACRA2 55 |
@@ -94,6 +95,7 @@ SSIMULACRA2 is known to be too generous in dark scenes. Material with many of th
 ## Traps
 
 - **SVT-AV1 can write 10-bit files that no decoder accepts** (upstream issue 3585, after 4.1.0). Seen with 4.3.1 at preset 6, not at preset 4. `verify()` decodes every finished file completely, that step must stay.
+- **How good a picture gets depends on its place in the encoder's group of pictures**, by up to 8 points of SSIMULACRA2. A short encode only says the same as the whole one if it starts with a key frame of the whole one (every 5 seconds, `media.group()`) and goes on for 96 pictures after the last one that is compared (64 were not always enough). Then both are the same, bit for bit. That was measured once with SVT-AV1 4.3.1, by the hashes of the decoded pictures. `test_watch.py` only checks that the scores agree. For videos under 80 seconds and files with missing time stamps there is no second set, as nobody knows in advance which pictures it would be. The first set of scenes starts anywhere and is only a guess.
 - SVT-AV1 breaks single frames after a white flash at presets from 10 on. The media tests use preset 8 for speed, not a faster one.
 - 4K test encodes need 6 to 8 GB of memory each, so only one runs at a time. A whole worker should need up to 10 GB, that is an estimate.
 - ffmpeg with two `-i` inputs into `libvmaf` reads one video thousands of frames ahead and used 28 GB. `movie=` sources inside the filter graph fetch frames on demand and give the same scores. The thread pool of `libvmaf` crashed, do not turn it on.

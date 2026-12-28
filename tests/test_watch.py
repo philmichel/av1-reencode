@@ -1,14 +1,14 @@
 """Does a running job say what it does, and do the numbers add up? One real short encode. Usage: test_watch.py DIR"""
-import os, shutil, subprocess, sys, threading, time
+import os, re, shutil, subprocess, sys, threading, time
 W = os.path.abspath(sys.argv[1]); sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); os.environ.setdefault("AV1_REENCODE_PRESET", "4")
 import job, media as M
 shutil.rmtree(W, ignore_errors=True); os.makedirs(W + "/w"); video = W + "/video.mp4"; bad = []
 subprocess.run([os.environ.get("AV1_REENCODE_CLIPS", M.FF) + "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=100,gblur=sigma=2.5", "-f", "lavfi", "-i", "sine=d=100,volume='0.2+0.8*gt(mod(t,1.7),0.8)':eval=frame", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "3", "-pix_fmt", "yuv420p", "-c:a", "aac", video], check=True)
-w = job.Watch(); seen, over = [], threading.Event()
+w = job.Watch(); seen, said, over = [], [], threading.Event()
 def look():
     while not over.wait(.1): seen.append(w.now())
 T = threading.Thread(target=look); T.start()
-try: r = job.process(video, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w)
+try: r = job.process(video, W + "/w", job.Rules(min_size=0), said.append, watch=w)
 finally: over.set(); T.join()
 def check(what, ok, more=""):
     if not ok: bad.append(what); print("FAIL", what, more)
@@ -19,6 +19,7 @@ enc = [x["share"] for x in seen if x["step"] == "encode"]; first = [x["since"] f
 check("share between 0 and 1", all(0 <= x <= 1 for x in enc), enc); check("share grows", one == sorted(one) and one[-1] > one[0], one)
 check("times add up", abs(sum(w.times.values()) - r["seconds"]) < 3 and set(w.times) == {"copy", "check", "search", "encode", "verify", "play", "compare", "score"}, (w.times, r["seconds"]))
 f = w.facts; check("facts", (f["type"], f["codec"], f["width"], f["height"], f["fps"], f["sound"], f["svt"], f["ffmpeg"], f["rules"]) == ("mp4", "h264", 640, 360, 25.0, ["aac"], M.versions()["svt"], M.versions()["ffmpeg"], job.RULES) and abs(f["duration"] - 100) < .2, f)
+two = [re.search(r"average ([\d.]+), worst ([\d.]+)", [m for m in said if x in m][-1]).groups() for x in (f"crf {r['crf']}, final scenes:", "final: ")]; check("the search knows the final score", two[0] == two[1] and r["attempts"] == 1, said)
 check("over at the end", w.now()["step"] is None and not os.listdir(W + "/w")); w2 = job.Watch()
 try: job.process(__file__, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w2)
 except (M.Skip, M.Failed): pass
