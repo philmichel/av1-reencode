@@ -206,6 +206,18 @@ class Site:
             x["name"] = self.name(x.pop("id"))
         return r
 
+    def metrics(self):
+        """For Prometheus: only numbers, no names."""
+        def q(c):
+            rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone()["x"]
+            return dict(files=[(f'{{state="{r["state"]}"}}', r["n"]) for r in rows("SELECT s AS state, count(f.id) AS n FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND f.here GROUP BY 1 ORDER BY 1")],
+                        runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT outcome, count(*) AS n FROM runs WHERE outcome IS NOT NULL GROUP BY 1 ORDER BY 1")],
+                        programs=[(f'{{kind="{k}"}}', one(f"SELECT count(*) AS x FROM programs WHERE kind = '{k}' AND seen > now() - interval '5 minutes'")) for k in ("worker", "publisher")],
+                        waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],
+                        saved_bytes_total=[("", one("SELECT coalesce(sum(old_bytes - new_bytes), 0)::bigint AS x FROM published"))], last_scan_timestamp_seconds=[("", one("SELECT coalesce(extract(epoch FROM max(at)), 0)::bigint AS x FROM scans"))])
+        r = dict(self.db(q), stopped=[("", int(os.path.lexists(self.F.stop)))])
+        return "".join(f"# TYPE av1_reencode_{k} {'counter' if k.endswith('_total') else 'gauge'}\n" + "".join(f"av1_reencode_{k}{label} {n}\n" for label, n in v) for k, v in r.items())
+
     @staticmethod
     def scenes(q):
         """Where the final check looked. Older results only have the places, not the scores."""
@@ -304,6 +316,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(204)
         if u.path == "/healthz":
             return self.answer(200, dict(ok=True))
+        if u.path == "/metrics":
+            return self.answer(200, S.metrics().encode(), "text/plain; version=0.0.4")
         if u.path == "/api/overview":
             return self.answer(200, S.overview())
         if u.path == "/api/videos":
