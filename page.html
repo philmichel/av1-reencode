@@ -230,7 +230,7 @@ $("time").onclick = e => { if (clip) { const r = $("time").getBoundingClientRect
 new ResizeObserver(draw).observe($("stage"));
 document.addEventListener("fullscreenchange", () => document.body.classList.toggle("wide", !!document.fullscreenElement));
 
-buttons(); api("api/videos").then(x => { list = x; show(); if (list.length) choose(list.find(v => v.v === location.hash.slice(1)) || list[0]); }, e => say(e.message));
+buttons(); api("api/videos").then(x => { list = x; show(); const want = location.hash.slice(1), v = want ? list.find(x => x.v === want) : list[0]; if (v) choose(v); else if (want) say("This video is not in the list any more. Its original was replaced, or it is being encoded again."); }, e => say(e.message));
 </script>
 </body>
 </html>
