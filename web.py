@@ -226,18 +226,18 @@ class Site:
         """Everything that is known about one video."""
         def q(c):
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); T = lambda x: f"extract(epoch FROM {x})::float"
-            f = c.execute(f"""SELECT id, token, size, (mtime_ns / 1e9)::float AS modified, state, reason, result, {T('changed')} AS changed, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v,
-                CASE WHEN state = 'queued' THEN (SELECT count(*) FROM files g WHERE g.here AND g.state = 'queued' AND g.not_before <= now() AND (g.priority > f.priority OR g.priority = f.priority AND g.id < f.id)) END AS ahead, CASE WHEN state = 'queued' AND not_before > now() THEN {T('not_before')} END AS later FROM files f WHERE id = %s AND here""", (ident,)).fetchone()
+            f = c.execute(f"""SELECT id, token, here, size, (mtime_ns / 1e9)::float AS modified, state, reason, result, {T('changed')} AS changed, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v,
+                CASE WHEN state = 'queued' THEN (SELECT count(*) FROM files g WHERE g.here AND g.state = 'queued' AND g.not_before <= now() AND (g.priority > f.priority OR g.priority = f.priority AND g.id < f.id)) END AS ahead, CASE WHEN state = 'queued' AND not_before > now() THEN {T('not_before')} END AS later FROM files f WHERE id = %s""", (ident,)).fetchone()
             if not f:
                 raise Missing("this video is not there any more")
             return f, c.execute(f"SELECT token, node, {T('started')} AS started, {T('ended')} AS ended, outcome, reason, step, share, detail, facts FROM runs WHERE id = %s OR token = %s ORDER BY runs.started DESC LIMIT 10", (ident, f["token"])).fetchall(), \
                 c.execute(f"SELECT good, place, note, {T('at')} AS at FROM verdicts WHERE token = %s ORDER BY n DESC LIMIT 1", (f["token"],)).fetchone()
-        f, runs, verdict = self.db(q); token = f.pop("token"); facts = f.pop("result") or next((r["facts"] for r in runs if r["token"] == token and r["facts"]), {})   # other runs may have seen an older file
-        if not facts.get("codec"):   # no worker has looked at it yet
+        f, runs, verdict = self.db(q); token = f.pop("token"); facts = f.pop("result") or next((r["facts"] for r in runs if r["facts"] and (r["token"] == token or (r["ended"], r["outcome"]) == (f["changed"], f["state"]))), {})   # only of the run that decided, others may have seen an older file
+        if not facts.get("codec") and f["here"]:   # no worker has looked at it yet
             with contextlib.suppress(Exception):
                 p = self.F.path(ident); facts = {**facts, **M.facts(p, M.probe(p))} if self.F.inside(p) else facts
         now = {k: runs[0][k] for k in ("node", "step", "share", "detail")} if runs and f["state"] == "working" else None
-        return dict(f, name=self.name(f["id"]), facts={k: facts.get(k) for k in FACTS}, scenes=self.scenes(facts) if facts.get("new_bytes") else [], now=now, verdict=verdict, runs=[{k: r[k] for k in ("node", "started", "ended", "outcome", "reason")} for r in runs])
+        return dict(f, name=self.name(f["id"]), facts={k: facts.get(k) for k in FACTS}, needed=[job.Rules.score, job.Rules.score_min] if facts.get("rules") == job.RULES else None, scenes=self.scenes(facts) if facts.get("new_bytes") else [], now=now, verdict=verdict, runs=[{k: r[k] for k in ("node", "started", "ended", "outcome", "reason")} for r in runs])
 
     def metrics(self):
         """For Prometheus: only numbers, no names."""
@@ -309,7 +309,7 @@ class Site:
         self.db(put)
 
 
-FACTS = "target type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frames old_bytes new_bytes times tried".split()
+FACTS = "target type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frame_worst frame_worst_at frames old_bytes new_bytes times tried".split()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
