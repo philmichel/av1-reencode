@@ -321,6 +321,17 @@ def worker_was_frozen_too_long(n):
     v.wait(60); os.killpg(w.pid, signal.SIGCONT); c = w.wait(60); check(n + ": only one result", F.state(A)[0] == "ready" and F.sql("SELECT count(*) FROM history WHERE state = 'ready'") == [["1"]], (c, F.staged())); F.go("publish", "--replace", "--once"); check(n + ": replaced", F.replaced(A) and not F.staged(), F.err)
 
 @case
+def what_a_dead_worker_leaves(n):
+    """Killed because the memory was full, or stopped: the statistics still know what it was doing with what kind of video."""
+    for i, (sig, outcome) in enumerate(((signal.SIGKILL, "lost"), (signal.SIGTERM, "stopped"))):
+        F = Farm(f"dead{i}", {A: "GOOD"}); p = F.start("work", "--once", SLOW="30"); live = None; end = time.time() + 15
+        while not live and time.time() < end: live = F.sql("SELECT facts->>'codec', facts->>'old_bytes' FROM runs WHERE step = 'encode'"); time.sleep(.1)
+        check(f"{n}: facts while it runs {i}", live == [["h264", str(len(F.files[A]))]], live); check(f"{n}: version of the worker {i}", F.sql("SELECT info->>'version' FROM programs") == [[M.VERSION]], F.sql("SELECT * FROM programs"))
+        (os.killpg if sig == signal.SIGKILL else os.kill)(p.pid, sig); p.wait(10); time.sleep(3.5); F.sql("UPDATE files SET not_before = now()"); F.go("work", "--once")
+        q = F.sql("SELECT outcome, facts->>'codec', facts->>'last', facts->>'share' FROM runs ORDER BY started"); check(f"{n} {i}", q == [[outcome, "h264", "encode", "0.4"], ["ready", "h264", "", ""]], q)
+    F = Farm("dead2", {A: "BOOM"}); F.go("work", "--once"); q = F.sql("SELECT outcome, facts->>'last' FROM runs"); check(n + ": trouble with the machine", q == [["retry", "encode"]], q)
+
+@case
 def worker_was_stopped(n):
     F = Farm("stopped", {A: "GOOD"}); w = F.start("work", "--once", SLOW="30")
     while F.state(A)[0] != "working": time.sleep(.1)

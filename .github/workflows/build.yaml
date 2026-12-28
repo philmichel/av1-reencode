@@ -149,5 +149,6 @@ jobs:
           push: true
           provenance: false
           cache-from: type=gha
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

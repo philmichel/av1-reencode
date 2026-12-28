@@ -8,7 +8,9 @@ FF = os.environ.get("AV1_REENCODE_FFMPEG", "")   # folder with a slash at the en
 S2 = os.environ.get("AV1_REENCODE_S2", "ssimulacra2")
 LP = int(os.environ.get("AV1_REENCODE_LP", "4"))           # level of parallelism of one encoder, 4 keeps two to five cores busy
 PRESET = os.environ.get("AV1_REENCODE_PRESET", "4")        # only the tests change this
-POOL = ThreadPoolExecutor(int(os.environ.get("AV1_REENCODE_PARALLEL", "4")))   # small independent steps: test encodes, frame scores
+VERSION = os.environ.get("AV1_REENCODE_VERSION", "dev")    # the published image has its number here
+PARALLEL = int(os.environ.get("AV1_REENCODE_PARALLEL", "4"))
+POOL = ThreadPoolExecutor(PARALLEL)   # small independent steps: test encodes, frame scores
 
 VCODECS = set("h264 mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 wmv1 wmv2 wmv3 vc1 mpeg1video mpeg2video flv1 vp6f rv30 rv40".split())
 EXTS = set("mp4 m4v mov wmv asf avi divx mkv mpg mpeg flv ts rm rmvb".split())
@@ -75,7 +77,7 @@ def facts(path, p):
     """What a statistic wants to know about the original."""
     v = next((s for s in p["streams"] if s["codec_type"] == "video" and not s["disposition"].get("attached_pic")), {}); a = [s.get("codec_name") for s in p["streams"] if s["codec_type"] == "audio"]
     rate = v.get("avg_frame_rate", "0/0").split("/"); fps = round(int(rate[0]) / int(rate[1]), 3) if len(rate) == 2 and int(rate[1]) else None
-    return dict(type=os.path.splitext(path)[1][1:].lower(), codec=v.get("codec_name"), width=v.get("width"), height=v.get("height"), fps=fps, duration=round(float(p["format"].get("duration") or 0), 1), sound=a)
+    return dict(type=os.path.splitext(path)[1][1:].lower(), codec=v.get("codec_name"), pix=v.get("pix_fmt"), width=v.get("width"), height=v.get("height"), fps=fps, duration=round(float(p["format"].get("duration") or 0), 1), sound=a)
 
 
 @functools.cache

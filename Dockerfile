@@ -67,6 +67,8 @@ LABEL org.opencontainers.image.source=https://github.com/philmichel/av1-reencode
 LABEL org.opencontainers.image.description="Re-encodes a video library to AV1 and safely replaces the originals"
 COPY LICENSE /usr/local/share/licenses/av1-reencode/
 COPY *.py /app/
+ARG VERSION=dev
+ENV AV1_REENCODE_VERSION=$VERSION
 USER 1000:1000
 RUN python3 fleet.py --help > /dev/null && python3 -c 'import media, psycopg; print(media.versions(), psycopg.pq.__impl__)' && ssimulacra2 2>&1 | grep -qi usage
 ENTRYPOINT ["tini", "--", "python3", "/app/fleet.py"]

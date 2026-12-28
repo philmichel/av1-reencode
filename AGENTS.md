@@ -52,7 +52,7 @@ Raise these numbers when they apply:
 | --- | --- |
 | `job.RULES` | a change of limits or skip rules that could decide differently about a file |
 | `job.RULES_FROM` | finished work made by older rules must not be published any more |
-| `fleet.LAYOUT` | any change of the tables. From the first deployment on it needs a migration, today there is none |
+| `fleet.LAYOUT` | any change of the tables, not a new entry in `facts`. From the first deployment on it needs a migration, today there is none |
 
 ## Decisions
 
@@ -134,6 +134,7 @@ A release gets a tag without a `v`, for example `gh release create 0.2.0 --gener
 | `AV1_REENCODE_FFMPEG`, `AV1_REENCODE_S2` | folder of ffmpeg and ffprobe with a slash at the end, path of ssimulacra2. Without them it takes what is installed |
 | `AV1_REENCODE_LP`, `AV1_REENCODE_PARALLEL` | threads of one encoder, small steps at the same time. Both 4 |
 | `AV1_REENCODE_LEASE` | seconds without a sign of life until a file goes to somebody else, 900 |
+| `AV1_REENCODE_VERSION` | set in the published image, `dev` everywhere else |
 | `AV1_REENCODE_PRESET`, `AV1_REENCODE_CRASH_AT`, `AV1_REENCODE_PG`, `AV1_REENCODE_PGDATA`, `AV1_REENCODE_OTHER`, `AV1_REENCODE_CLIPS` | only for tests |
 | `NODE_NAME`, `PG*` | name of the machine for the statistics, the database |
 

@@ -10,17 +10,21 @@ RULES_FROM = 1   # the publisher still takes results that were made by these rul
 class Watch:
     """What this job is doing right now and how long each step took. Only for people to look at, nothing depends on it."""
     def __init__(self):
-        self.facts, self.times, self.now_, self.n, self.folder = {}, {}, None, 0, None
+        self.facts, self.times, self.now_, self.last, self.n, self.folder = {}, {}, None, None, 0, None
 
     def step(self, name, frames=0, detail=None):
         t = time.time(); old = self.now_
         if old:
             self.times[old["step"]] = round(self.times.get(old["step"], 0) + t - old["since"], 1)
-        self.n += 1; self.now_ = name and dict(step=name, since=t, frames=frames, detail=detail, file=f"{self.folder}/progress-{self.n}")
+        self.last = name or self.last; self.n += 1; self.now_ = name and dict(step=name, since=t, frames=frames, detail=detail, file=f"{self.folder}/progress-{self.n}")
 
     def tell(self, frames):
         """For a step that counts by itself."""
         self.now_["done"] = frames
+
+    def tried(self, crf, score, low, size, scenes):
+        """One line for every compression that was tried: scores, share of the old size (first and final scenes: only the picture, all: the whole file) and what was looked at."""
+        self.facts["tried"] = [*self.facts.get("tried", []), dict(crf=crf, score=round(score, 2), low=round(low, 2), size=round(size, 4), scenes=scenes)]
 
     def flags(self):
         """For the ffmpeg command that does this step."""
@@ -140,15 +144,15 @@ def search(src, p, v, t, rules, work, log, watch):
         r = M.score_at(src, o, v, at, pick, work), os.path.getsize(o); os.unlink(o)
         return r
 
-    def trial(crf, places, note=""):
-        watch.step("search", detail=f"crf {crf}{note}")
+    def trial(crf, places, scenes):
+        note = "" if scenes == "first" else ", final scenes"; watch.step("search", detail=f"crf {crf}{note}")
         one = lambda k: sample(crf, k, *places[k])
         x = [one(k) for k in range(n)] if v["width"] * v["height"] > 4e6 else M.together(one, range(n)); s = [q[0] for q in x]   # a 4K encoder alone needs 6 to 8 GB
         r = dict(avg=sum(s) / n, low=min(s), ratio=sum(q[1] for q in x) / (rate * sum(q[2] for q in places)))
-        log(f"crf {crf}{note}: average {r['avg']:.1f}, worst {r['low']:.1f}, video size {r['ratio']:.0%}")
+        log(f"crf {crf}{note}: average {r['avg']:.1f}, worst {r['low']:.1f}, video size {r['ratio']:.0%}"); watch.tried(crf, r["avg"], r["low"], r["ratio"], scenes)
         return r
 
-    return find_both(lambda c: trial(c, first), then and (lambda c: trial(c, then, ", final scenes")), rules)
+    return find_both(lambda c: trial(c, first, "first"), then and (lambda c: trial(c, then, "final")), rules)
 
 
 def find_both(first, then, rules):
@@ -455,7 +459,7 @@ def there(path):
 
 
 def process(path, workdir, rules=None, log=print, keep=None, watch=None):
-    t0 = time.time(); watch = watch or Watch(); path = os.path.abspath(path); rules = rules or Rules()
+    t0 = time.time(); cpu = sum(os.times()[:4]); watch = watch or Watch(); path = os.path.abspath(path); rules = rules or Rules()
     try:
         s = os.lstat(path)
     except FileNotFoundError:
@@ -467,7 +471,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
     if s.st_size < rules.min_size:
         raise M.Skip("too small to be worth it")
     with there(path):
-        ident = swap.identity(path); p = M.probe(path); watch.facts.update(M.facts(path, p), old_bytes=s.st_size, rules=RULES); v, a, sub, target = M.eligible(path, p)
+        ident = swap.identity(path); p = M.probe(path); watch.facts.update(M.facts(path, p), old_bytes=s.st_size, rules=RULES, version=M.VERSION, threads=M.LP, parallel=M.PARALLEL); v, a, sub, target = M.eligible(path, p)
     if rules.simple and not M.simple(path, p):
         raise M.Skip("not one of the simple files")
     final = M.final_name(path, target)
@@ -483,7 +487,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
             sha = copy_hashed(path, src)
             if swap.identity(path) != ident or os.path.getsize(src) != ident["size"]:
                 raise M.Skip("changed while it was being read")
-        watch.step("check"); t = M.timing(src, v); watch.step("check", t["packets"])
+        watch.step("check"); t = M.timing(src, v); watch.facts["video_bytes"] = t["video_bytes"]; watch.step("check", t["packets"])
         if src.endswith(".mkv") and M.linked_chapters(src):
             raise M.Skip("linked or ordered chapters")
         M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)
@@ -498,7 +502,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
                 raise M.Skip("frame times that do not increase")
             watch.step("verify"); copied = mux(src, p, v, a, sub, tb, pts, t["hold"], ivf, out, target); os.unlink(ivf)
             new = swap.sha256(out)
-            r = verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch)
+            r = verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch); watch.tried(crf, r["score"], r["score_low"], 1 - r["saved"], "all")
             if r["ok"]:
                 break
             if crf <= rules.crf_min or attempt == 2:
@@ -512,7 +516,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
             watch.step("store"); store(out, keep, new, log)
         return r
     finally:
-        watch.step(None); shutil.rmtree(work); os.unlink(work + ".lock"); os.close(alive)
+        watch.step(None); watch.facts["cpu"] = round(sum(os.times()[:4]) - cpu, 1); shutil.rmtree(work); os.unlink(work + ".lock"); os.close(alive)
 
 
 def scrub(text, path):
