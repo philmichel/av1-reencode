@@ -28,14 +28,14 @@ td.name { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-spa
 .rows { display: grid; grid-template-columns: minmax(0, max-content) minmax(60px, 1fr) max-content; gap: 8px 12px; align-items: center; } .rows i { display: block; height: 12px; background: var(--blue); border-radius: 0 4px 4px 0; min-width: 2px; } .rows span:nth-child(3n) { font-variant-numeric: tabular-nums; text-align: right; }
 .mark { font-weight: 600; white-space: nowrap; } .mark.good::before { content: "✓ "; color: var(--good); } .mark.bad::before { content: "✗ "; color: var(--bad); } .mark.warn::before { content: "! "; color: var(--warn); }
 #chart { position: relative; } svg { display: block; width: 100%; height: 190px; } svg text { fill: var(--dim); font: 11px system-ui, sans-serif; } rect.bar { fill: var(--blue); } g:hover rect.bar, g:focus rect.bar { fill: #63a8f2; } g:focus { outline: none; }
-.tip { z-index: 2; position: absolute; pointer-events: none; background: #000d; border: 1px solid var(--axis); border-radius: 5px; padding: 5px 9px; font-size: 12px; white-space: nowrap; display: none; } .tip b { display: block; font-size: 14px; }
+#ok small { color: var(--dim); margin-left: 12px; font-size: 13px; } .tip { max-width: 100%; z-index: 2; position: absolute; pointer-events: none; background: #000d; border: 1px solid var(--axis); border-radius: 5px; padding: 5px 9px; font-size: 12px; white-space: nowrap; display: none; } .tip b { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
 details { margin-top: 8px; color: var(--dim); } summary { cursor: pointer; font-size: 12px; } button { font: inherit; color: inherit; background: none; border: 1px solid var(--axis); border-radius: 5px; padding: 3px 10px; cursor: pointer; margin-top: 10px; }
 </style>
 </head>
 <body>
 <header><h1>AV1 re-encoding</h1><a href="compare" id="to">Compare videos</a><span id="ok"></span><span id="fresh" role="status"></span></header>
 <main>
-  <section><div class="top"><div><h2>Space saved</h2><b id="saved">–</b><p id="by"></p></div><div class="facts" id="facts"></div></div><div class="bar" id="bar" aria-hidden="true"></div><div class="legend" id="legend"></div><div id="map"><canvas role="img"></canvas><div class="tip"></div></div></section>
+  <section><div class="top"><div><h2>Finished videos save</h2><b id="saved">–</b><p id="by"></p></div><div class="facts" id="facts"></div></div><div class="bar" id="bar" aria-hidden="true"></div><div class="legend" id="legend"></div><div id="map"><canvas role="img"></canvas><div class="tip"></div></div></section>
   <section id="trouble" hidden></section>
   <div class="cards" id="now"></div>
   <div class="two"><section><h2 id="ct"></h2><div id="chart"><div id="plot"></div><div class="tip" id="tip"></div></div><details><summary>As a table</summary><div class="wrap" id="ctab"></div></details></section><section><h2>Why files stay as they are</h2><div id="why"></div></section></div>
@@ -63,7 +63,7 @@ function show() {
   for (const c of [...$("bar").children]) if (!parts.some(p => p[0] === c.className)) c.remove();
   parts.forEach(([c, , v], i) => { let b = [...$("bar").children].find(x => x.className === c); if (!b) b = el("i", c); if ($("bar").children[i] !== b) $("bar").insertBefore(b, $("bar").children[i] || null); b.style.flexGrow = v.size / Math.max(1, all.size); });
   $("legend").replaceChildren(...parts.map(([c, t, v]) => el("span", "", el("i", c), t + " ", el("b", "", num(v.n)), " · " + bytes(v.size))));
-  const T = D.trouble; $("trouble").hidden = !T.length; $("ok").replaceChildren(T.length ? el("span", "mark bad", num(T.length) + (T.length === 1 ? " problem" : " problems")) : el("span", "mark good", "No problems")); $("ok").title = D.lost ? num(D.lost) + " tries were lost and started again" : "";
+  const T = D.trouble, wrong = Math.max(T.length, of("failed", "error", "attention").n); $("trouble").hidden = !T.length; $("ok").replaceChildren(wrong ? el("span", "mark bad", num(wrong) + (wrong === 1 ? " problem" : " problems")) : el("span", "mark good", "No problems"), ...(D.lost ? [el("small", "", num(D.lost) + (D.lost === 1 ? " try was" : " tries were") + " lost and started again")] : []));
   $("trouble").replaceChildren(el("h2", "", "Problems"), el("div", "wrap", table([["", ""], ["File", "name"], ["Reason", ""], ["Since", "n"]], T.map(x => [el("span", "mark " + (x.state === "attention" ? "warn" : "bad"), x.state), short(x.name), x.reason || "", clock(x.at)]))));
   now(); chart(); why();
   const key = r => r.name + r.at, fresh = known ? D.last.filter(r => !known.has(key(r))) : [], first = !known; known = new Set(D.last.map(key)); map(fresh);
@@ -87,30 +87,34 @@ function now() {
   D.now_running.forEach((r, i) => {
     let c = cards.get(key(r)); if (!c) { c = { time: el("span"), name: el("div", "name"), meta: el("small"), step: el("span"), share: el("b"), bar: el("i"), chain: el("ol", "chain", ...CHAIN.map(x => el("li", "", x[0]))) }; c.meter = el("div", "meter", c.bar); c.box = el("section", "", el("header", "", el("b", "", r.node), c.time), c.name, c.meta, el("div", "doing", c.step, c.share), c.meter, c.chain); cards.set(key(r), c); }
     if (box.children[i] !== c.box) box.insertBefore(c.box, box.children[i] || null);
-    c.time.replaceChildren(...(D.now - r.seen > 300 ? [el("span", "mark warn", "last sign " + ago(r.seen))] : ["for " + span(D.now - r.started)])); c.name.textContent = c.name.title = short(r.name); c.meta.textContent = [r.height && r.height + "p", r.codec, r.duration && span(r.duration), r.size && bytes(r.size)].filter(Boolean).join(" · ");
-    const tried = (r.tried || []).map(t => t.crf).filter((x, i, a) => a.indexOf(x) === i), at = CHAIN.findIndex(x => x.includes(r.step, 1)); c.step.textContent = (STEP[r.step] || r.step || "Starting") + (r.detail ? ", " + r.detail.replace("crf", "CRF") : ""); c.step.title = tried.length ? "CRF tried so far: " + tried.join(", ") : "";
+    const tried = (r.tried || []).map(t => t.crf).filter((x, i, a) => a.indexOf(x) === i), at = CHAIN.findIndex(x => x.includes(r.step, 1));
+    c.time.replaceChildren(...(D.now - r.seen > 300 ? [el("span", "mark warn", "last sign " + ago(r.seen))] : ["for " + span(D.now - r.started)])); c.name.textContent = c.name.title = short(r.name); c.meta.textContent = [r.height && r.height + "p", r.codec, r.duration && span(r.duration), r.size && bytes(r.size), tried.length && "tried CRF " + tried.join(", ")].filter(Boolean).join(" · ");
+    c.step.textContent = (STEP[r.step] || r.step || "Starting") + (r.detail ? ", " + r.detail.replace("crf", "CRF") : "");
     const w = r.share == null ? "" : Math.max(0, Math.min(100, 100 * r.share)) + "%", back = c.at !== r.step + (r.detail || "") || w === "" || parseFloat(w) < parseFloat(c.bar.style.width || 0); c.at = r.step + (r.detail || ""); c.meter.classList.toggle("busy", r.share == null); if (back) c.bar.style.transition = "none"; c.bar.style.width = w; if (back) { c.bar.offsetWidth; c.bar.style.transition = ""; }
     c.share.textContent = r.share == null ? "" : pct(r.share); [...c.chain.children].forEach((x, i) => { x.className = i < at ? "past" : i === at ? "here" : ""; if (i === at) x.setAttribute("aria-current", "step"); else x.removeAttribute("aria-current"); });
   });
 }
-/* one square per video, in the order of the queue */
+/* one square per video, in the order of the queue. Which one it is, the page asks when the pointer rests on it */
 const KIND = { r: ["--blue", "finished"], s: ["--kept", "left alone"], f: ["--bad", "a problem"], w: ["--sky", "being worked on"], ".": ["--wait", "waiting"] };
 function map(fresh = []) {
   const box = $("map"), cv = box.querySelector("canvas"), W = box.clientWidth, n = D.map.length, dpr = devicePixelRatio || 1; if (!W || !n) { cv.hidden = true; return; } cv.hidden = false;
   let s = 3; for (let t = 18; t > 3; t--) if (Math.ceil(n / Math.floor(W / t)) * t <= 380) { s = t; break; }
-  const cols = Math.floor(W / s), rows = Math.ceil(n / cols), gap = s > 9 ? 2 : 1, is = [W, dpr, D.map].join();
-  if (is !== drawn) {
-    drawn = is; cv.width = cols * s * dpr; cv.height = rows * s * dpr; cv.style.width = cols * s + "px"; cv.style.height = rows * s + "px"; const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement); g.scale(dpr, dpr);
+  const cols = Math.floor(W / s), rows = Math.ceil(n / cols), gap = s > 9 ? 2 : 1, is = [W, dpr, D.map].join(), tip = box.querySelector(".tip"), other = is !== drawn;
+  if (other) {
+    drawn = is; if (cv.onpointerleave) cv.onpointerleave(); cv.width = cols * s * dpr; cv.height = rows * s * dpr; cv.style.width = cols * s + "px"; cv.style.height = rows * s + "px"; const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement); g.scale(dpr, dpr);
     for (const k in KIND) { g.fillStyle = css.getPropertyValue(KIND[k][0]); for (let i = D.map.indexOf(k); i >= 0; i = D.map.indexOf(k, i + 1)) g.fillRect(i % cols * s, Math.floor(i / cols) * s, s - gap, s - gap); }
     cv.setAttribute("aria-label", "One square per video: " + Object.keys(KIND).map(k => num(D.map.split(k).length - 1) + " " + KIND[k][1]).join(", "));
   }
-  const spot = (r, c) => { const e = el("i", c); e.dataset.at = r.place; Object.assign(e.style, { left: r.place % cols * s + "px", top: Math.floor(r.place / cols) * s + "px", width: s - gap + "px", height: s - gap + "px" }); return e; };
-  const want = D.now_running.filter(r => r.place != null), have = [...box.querySelectorAll("i:not(.flash)")], same = want.length === have.length && want.every((r, i) => have[i].dataset.at == r.place && have[i].style.left === r.place % cols * s + "px"); if (!same) { have.forEach(e => e.remove()); box.append(...want.map(r => spot(r, ""))); }
+  const spot = (r, c) => { const e = el("i", c); e.dataset.at = [r.place, cols, s]; Object.assign(e.style, { left: r.place % cols * s + "px", top: Math.floor(r.place / cols) * s + "px", width: s - gap + "px", height: s - gap + "px" }); return e; };
+  const want = D.now_running.filter(r => r.place != null), have = [...box.querySelectorAll("i:not(.flash)")], same = want.length === have.length && want.every((r, i) => have[i].dataset.at === [r.place, cols, s].join()); if (!same) { have.forEach(e => e.remove()); box.append(...want.map(r => spot(r, ""))); }
   if (!calm.matches) for (const r of fresh) if (r.place != null) { const e = spot(r, "flash"); e.onanimationend = () => e.remove(); box.append(e); }
-  const tip = box.querySelector(".tip"), find = e => { const q = cv.getBoundingClientRect(), i = Math.floor((e.clientY - q.top) / s) * cols + Math.floor((e.clientX - q.left) / s); return e.clientX - q.left < cols * s && i >= 0 && i < n ? i : -1; }, done = i => D.last.find(r => r.place === i);
-  cv.onpointermove = e => { const i = find(e); if (i < 0) return cv.onpointerleave(); const r = D.now_running.find(r => r.place === i), f = done(i); cv.style.cursor = f && f.v ? "pointer" : "";
-    tip.replaceChildren(el("b", "", r || f ? short((r || f).name) : KIND[D.map[i]][1]), r ? KIND.w[1] + " by " + r.node : f ? "finished, −" + pct(1 - f.new_bytes / f.old_bytes) : "number " + num(i + 1) + " of " + num(n)); tip.style.display = "block"; tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, i % cols * s + s / 2 - tip.offsetWidth / 2)) + "px"; tip.style.top = Math.floor(i / cols) * s - tip.offsetHeight - 6 + "px"; };
-  cv.onpointerleave = () => { tip.style.display = "none"; }; cv.onclick = e => { const f = done(find(e)); if (f && f.v) location.href = "compare#" + f.v; };
+  if (!other) return; let on = -1, it = null, timer = 0; const find = e => { const q = cv.getBoundingClientRect(), x = Math.floor((e.clientX - q.left) / s), i = Math.floor((e.clientY - q.top) / s) * cols + x; return x >= 0 && x < cols && i >= 0 && i < n ? i : -1; };
+  const say = (a, b) => { tip.replaceChildren(el("b", "", a), b); tip.style.display = "block"; tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, on % cols * s + s / 2 - tip.offsetWidth / 2)) + "px"; tip.style.top = Math.floor(on / cols) * s - tip.offsetHeight - 6 + "px"; };
+  cv.onpointerleave = () => { on = -1; it = null; clearTimeout(timer); tip.style.display = "none"; cv.style.cursor = ""; };
+  cv.onpointermove = cv.onpointerdown = e => { const i = find(e); if (i === on) return; cv.onpointerleave(); if (i < 0) return; on = i; say(KIND[D.map[i]][1], "number " + num(i + 1) + " of " + num(n));
+    timer = setTimeout(async () => { const r = await fetch("api/place?n=" + i).then(r => r.ok ? r.json() : null).catch(() => null); if (!r || on !== i) return; it = r; const w = D.now_running.find(x => x.place === i); if (r.v) cv.style.cursor = "pointer";
+      say(short(r.name), r.state === "working" ? "being worked on" + (w ? " by " + w.node : "") : r.state === "queued" ? "waiting, number " + num(i + 1) + " of " + num(n) : r.state === "skipped" ? "left alone, " + r.reason : /failed|error|attention/.test(r.state) ? r.state + ", " + r.reason : "finished" + (r.old_bytes ? ", −" + pct(1 - r.new_bytes / r.old_bytes) : "")); }, 120); };
+  cv.onclick = () => { if (it && it.v) location.href = "compare#" + it.v; };
 }
 
 /* one column per hour in the first three days, then one per day */

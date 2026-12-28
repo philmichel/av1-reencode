@@ -185,6 +185,7 @@ class Site:
     def overview(self):
         """Everything for the overview. Times are seconds since 1970."""
         def q(c):
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")   # everything from the same moment
             rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone(); T = lambda x: f"extract(epoch FROM {x})::float"
             # an encode counts once, and only if its file still has that result
             sizes = "coalesce(sum((r.facts->>'old_bytes')::float), 0) AS old, coalesce(sum((r.facts->>'new_bytes')::float), 0) AS new"; ready = "FROM runs r JOIN files f USING (token) WHERE r.outcome = 'ready' AND f.state IN ('ready', 'publishing', 'done', 'attention') AND r.facts ? 'new_bytes'"
@@ -197,7 +198,7 @@ class Site:
                         reasons=rows(r"SELECT regexp_replace(reason, '( \(|:| around ).*$', '') AS why, count(*) AS n FROM files WHERE here AND state = 'skipped' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
                         now_running=rows(f"SELECT id, node, step, share, detail, {T('started')} AS started, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, facts->'old_bytes' AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
                         hours=rows(f"SELECT {T("date_trunc('hour', r.ended)")} AS at, count(*) AS n, sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float) AS saved {ready} GROUP BY 1 ORDER BY 1"),
-                        last=rows(f"""SELECT r.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.state IN ('ready', 'attention') THEN r.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
+                        last=rows(f"""SELECT f.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.state IN ('ready', 'attention') THEN f.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
                         open=one("SELECT count(*) AS n FROM files f WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.token = f.token)")["n"])
             # one letter per file in the order of the queue, and where in there the files with a name on the page are
             m = c.execute("""WITH q AS (SELECT id, state, row_number() OVER (ORDER BY priority DESC, id) AS n FROM files WHERE here)
@@ -211,6 +212,14 @@ class Site:
         for x in (*r["last"], *r["trouble"], *r["now_running"]):
             x["name"] = self.name(x.pop("id"))
         return r
+
+    def place(self, n):
+        """The video at this place of the map."""
+        r = n >= 0 and self.db(lambda c: c.execute("""SELECT id, state, reason, result->'old_bytes' AS old_bytes, result->'new_bytes' AS new_bytes, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v
+            FROM files WHERE here ORDER BY priority DESC, id OFFSET %s LIMIT 1""", (n,)).fetchone())
+        if not r:
+            raise Missing("there is no such place")
+        r["name"] = self.name(r.pop("id")); return r
 
     def metrics(self):
         """For Prometheus: only numbers, no names."""
@@ -330,6 +339,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, S.metrics().encode(), "text/plain; version=0.0.4")
         if u.path == "/api/overview":
             return self.answer(200, S.overview())
+        if u.path == "/api/place":
+            return self.answer(200, S.place(int(q.get("n", -1))))
         if u.path == "/api/videos":
             return self.answer(200, S.videos())
         if u.path == "/api/clip":
