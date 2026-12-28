@@ -81,5 +81,5 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(5) as ex:
         for x in ex.map(one, KINDS if what in ("", "frames") else []): print(x, flush=True)
     a = bytes(range(256)) * 9; gray = [bytes((x + i * 7) % 256 for x in a) for i in range(60)]
-    check("finds a video that is two frames ahead", web.beside(b"".join(gray[2:50]), b"".join(gray[:48])) == (-2, True) and web.beside(b"".join(gray[:48]), b"".join(gray[2:50])) == (2, True)); check("nothing moves", web.beside(gray[0] * 40, gray[0] * 40)[0] == 0)
+    check("finds a video that is two frames ahead", web.beside(b"".join(gray[2:50]), b"".join(gray[:48])) == (-2, True) and web.beside(b"".join(gray[:48]), b"".join(gray[2:50])) == (2, True)); check("nothing moves", web.beside(gray[0] * 40, gray[0] * 40) == (0, True)); check("something else entirely", web.beside(b"".join(gray[:40]), bytes(web.beside.__defaults__[1]) * 40)[1] is False)
     print(f"checks passed {checks - len(bad)} failed {len(bad)}"); shutil.rmtree(W); sys.exit(bool(bad))

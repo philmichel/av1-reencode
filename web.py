@@ -104,7 +104,7 @@ def beside(a, b, most=12, size=64 * 36):
     best = min(cost, key=lambda d: (cost[d], abs(d))); rest = min(c for d, c in cost.items() if d)
     if best and cost[best] < .8 * cost[0]:
         return best, True
-    return 0, cost[0] <= rest and cost[0] < 8
+    return 0, cost[0] <= rest + .1 and cost[0] < 8
 
 
 class Cache:
