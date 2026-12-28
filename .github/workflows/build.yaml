@@ -47,12 +47,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      # the pages only read, a change of them cannot touch how videos are made or moved. A push to main and a release always test everything
+      # nothing else uses the code of the pages. A push to main and a release always test everything
       - name: See if only the pages have changed
         id: changes
         if: github.event_name == 'pull_request'
         run: |
-          files=$(git diff --name-only HEAD^1 HEAD)
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
           if grep -qvE '^(web\.py|[a-z]+\.html|tests/test_web\.py|tests/browser\.mjs|[A-Z]+\.md)$' <<< "$files"; then
             echo "pages_only=false" >> "$GITHUB_OUTPUT"
           else

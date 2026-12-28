@@ -118,9 +118,11 @@ class Cache:
     def __init__(self, folder):
         self.d, self.lock, self.busy, self.info = os.path.join(folder, "av1-reencode-clips"), threading.Lock(), collections.defaultdict(threading.Lock), {}
         os.makedirs(self.d, exist_ok=True)
-        for n in os.listdir(self.d):   # left over from last time, only what this program has named
-            if re.fullmatch(r"[0-9a-f]{24}\.(mp4|png)(\.part.*)?", n):
-                os.unlink(os.path.join(self.d, n))
+        if os.path.islink(self.d):
+            raise RuntimeError(self.d + " must not be a link")
+        for e in list(os.scandir(self.d)):   # left over from last time, only files with names that this program gives
+            if re.fullmatch(r"[0-9a-f]{24}\.(mp4(\.part(\.[xy])?)?|png(\.part)?)", e.name) and e.is_file(follow_symlinks=False):
+                os.unlink(e.path)
 
     def get(self, key, ext, make):
         name = hashlib.sha256(key.encode()).hexdigest()[:24] + ext; p = os.path.join(self.d, name)
