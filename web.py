@@ -4,7 +4,7 @@ web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--port 8080
 
 A browser cannot keep two videos on the same frame. So both versions go into one video, the original above the new one, and the page takes that picture apart again. Below them is a strip with the number of the frame in black and white blocks, so the page knows which frame it shows and can ask for exactly that one without compressing it again.
 There is no login. It has to run behind something that asks for one."""
-import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, stat, sys, threading, time, traceback, urllib.parse
+import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, shutil, stat, sys, threading, time, traceback, urllib.parse
 from fractions import Fraction
 import fleet, job, media as M, swap
 
@@ -206,6 +206,22 @@ class Site:
             x["name"] = self.name(x.pop("id"))
         return r
 
+    def metrics(self):
+        """For Prometheus: only numbers, no names."""
+        def q(c):
+            rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone()["x"]
+            states = rows("SELECT s AS state, count(f.id) AS n, coalesce(sum(f.size), 0)::bigint AS size FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND (f.here OR s = 'attention') GROUP BY 1 ORDER BY 1")
+            return dict(**{k: [(f'{{state="{r["state"]}"}}', r[c]) for r in states] for k, c in (("files", "n"), ("file_bytes", "size"))},
+                        runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT s AS outcome, count(r.token) AS n FROM unnest(array['ready', 'skipped', 'failed', 'error', 'retry', 'stopped', 'lost']) s LEFT JOIN runs r ON r.outcome = s GROUP BY 1 ORDER BY 1")],
+                        workers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes'"))],
+                        waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],
+                        saved_bytes_total=[("", one("SELECT coalesce(sum(old_bytes - new_bytes), 0)::bigint AS x FROM published"))], last_scan_timestamp_seconds=[("", one("SELECT coalesce(extract(epoch FROM max(at)), 0)::bigint AS x FROM scans"))])
+        inside = os.listdir(self.F.root)
+        if "farm.json" not in inside:   # an empty folder is left when it is not mounted. Better no numbers than wrong ones
+            raise Missing("the staging folder is not there")
+        r = dict(self.db(q), stopped=[("", int(os.path.basename(self.F.stop) in inside))], staging_free_bytes=[("", shutil.disk_usage(self.F.root).free)])
+        return "".join(f"# TYPE av1_reencode_{k} {'counter' if k.endswith('_total') else 'gauge'}\n" + "".join(f"av1_reencode_{k}{label} {n}\n" for label, n in v) for k, v in r.items())
+
     @staticmethod
     def scenes(q):
         """Where the final check looked. Older results only have the places, not the scores."""
@@ -304,6 +320,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(204)
         if u.path == "/healthz":
             return self.answer(200, dict(ok=True))
+        if u.path == "/metrics":
+            return self.answer(200, S.metrics().encode(), "text/plain; version=0.0.4")
         if u.path == "/api/overview":
             return self.answer(200, S.overview())
         if u.path == "/api/videos":

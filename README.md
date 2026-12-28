@@ -68,6 +68,17 @@ The start page shows how far it is, what the workers are doing, how much space i
 
 `/compare` shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
 
+`/metrics` has numbers for Prometheus, without any names. `av1_reencode_files` and `av1_reencode_file_bytes` show how far it is. Worth an alert:
+
+| Number | When |
+| --- | --- |
+| `av1_reencode_stopped` | 1: the publisher needs somebody to look, the reason is in `STOP` |
+| `av1_reencode_workers` | fewer than there should be: workers that gave a sign of life in the last 5 minutes |
+| `av1_reencode_waiting_bytes` | close to `--max-staged` (500 GB by default): the workers are about to pause until the publisher has caught up |
+| `av1_reencode_staging_free_bytes` | too little space for the next videos |
+| `av1_reencode_files{state=~"failed\|error\|attention"}` | grows: videos that did not work out |
+| `av1_reencode_last_scan_timestamp_seconds` | too long ago |
+
 Both versions are always on the same frame, because the page gets them as one video, one above the other, made on demand for the eight seconds around the place. It only reads the library and the staging folder. **It has no login**, so it needs something in front of it that asks for one.
 
 ## States
