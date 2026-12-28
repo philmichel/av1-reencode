@@ -10,7 +10,7 @@
 body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 300px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
 body.wide { grid-template-columns: minmax(0, 1fr); } body.wide aside { display: none; }
 aside { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; }
-aside h1 { font-size: 15px; margin: 0; padding: 12px 14px 8px; }
+aside a { display: block; padding: 10px 14px 0; color: var(--dim); } aside h1 { font-size: 15px; margin: 0; padding: 12px 14px 8px; }
 #list { list-style: none; margin: 0; padding: 0; }
 #list button { display: block; width: 100%; text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0; background: none; padding: 8px 12px; }
 #list button[aria-current=true] { border-left-color: var(--accent); background: #2a2a2a; }
@@ -38,7 +38,7 @@ kbd { font: 11px system-ui, sans-serif; color: var(--dim); margin-left: 5px; } b
 </style>
 </head>
 <body>
-<aside><h1 id="count">Videos</h1><ul id="list"></ul></aside>
+<aside><a href="./">← Overview</a><h1 id="count">Videos</h1><ul id="list"></ul></aside>
 <main>
   <div id="stage"><canvas id="c"></canvas><div class="tag" id="ta"></div><div class="tag" id="tb"></div><div id="msg" role="status"></div></div>
   <footer>
@@ -230,7 +230,7 @@ $("time").onclick = e => { if (clip) { const r = $("time").getBoundingClientRect
 new ResizeObserver(draw).observe($("stage"));
 document.addEventListener("fullscreenchange", () => document.body.classList.toggle("wide", !!document.fullscreenElement));
 
-buttons(); api("api/videos").then(x => { list = x; show(); if (list.length) choose(list[0]); }, e => say(e.message));
+buttons(); api("api/videos").then(x => { list = x; show(); if (list.length) choose(list.find(v => v.v === location.hash.slice(1)) || list[0]); }, e => say(e.message));
 </script>
 </body>
 </html>

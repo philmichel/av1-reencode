@@ -55,7 +55,7 @@ Only `published` counts as saved space. Its key is the token of the try, so a re
 
 The tables carry the number of their layout. A newer program brings older tables up to date by itself, an older program refuses to work with newer tables.
 
-## Comparing by eye
+## Overview and comparing by eye
 
 ```text
 python3 web.py --library DIR --staging DIR --cache DIR [--port 8080]
@@ -63,7 +63,9 @@ python3 web.py --library DIR --staging DIR --cache DIR [--port 8080]
 
 In the image: `--entrypoint python3 IMAGE /app/web.py ...`
 
-A page that shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
+The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. It updates itself.
+
+`/compare` shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
 
 Both versions are always on the same frame, because the page gets them as one video, one above the other, made on demand for the eight seconds around the place. It only reads the library and the staging folder. **It has no login**, so it needs something in front of it that asks for one.
 

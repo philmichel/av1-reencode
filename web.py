@@ -1,4 +1,4 @@
-"""A page for comparing finished videos with their originals. It reads the library and the staging folder and writes only one thing, the verdict of the person who looks.
+"""Two pages: an overview of what the workers do, and one for comparing finished videos with their originals. They read the database, the library and the staging folder, and write only one thing, the verdict of the person who looks.
 
 web.py --library DIR --staging DIR --cache DIR [--port 8080]
 
@@ -170,6 +170,36 @@ class Site:
                             **{k: q.get(k) for k in ("old_bytes", "new_bytes", "saved", "score", "score_low", "vmaf", "vmaf_worst_second", "vmaf_worst_at", "frame_worst", "frame_worst_at", "crf", "codec", "width", "height", "fps", "duration", "frames", "node", "version", "attempts")}))
         return sorted(out, key=lambda x: (x["good"] is not None, x["score_low"] or 0))
 
+    def name(self, ident):
+        try:
+            return os.path.relpath(self.F.path(ident), self.F.library)
+        except Exception:   # gone from the list, or the list is just being written
+            return ident
+
+    def overview(self):
+        """Everything for the overview. Times are seconds since 1970."""
+        def q(c):
+            rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone(); T = lambda x: f"extract(epoch FROM {x})::float"
+            # an encode counts once, and only if its file still has that result
+            sizes = "coalesce(sum((r.facts->>'old_bytes')::float), 0) AS old, coalesce(sum((r.facts->>'new_bytes')::float), 0) AS new"; ready = "FROM runs r JOIN files f USING (token) WHERE r.outcome = 'ready' AND f.state IN ('ready', 'publishing', 'done', 'attention') AND r.facts ? 'new_bytes'"
+            w = one(f"SELECT {T('now()')} AS now, least(86400, {T('now() - min(started)')}) AS w FROM runs"); recent = f"> now() - make_interval(secs => {w['w'] or 0})"
+            return dict(now=w["now"], window=w["w"], states=rows("SELECT state, count(*) AS n, sum(size)::float AS size FROM files WHERE here GROUP BY 1"), finished=one(f"SELECT count(*) AS n, {sizes} {ready}"),
+                        handled=one(f"SELECT coalesce(sum(size), 0)::float AS x FROM files WHERE state IN ('ready', 'publishing', 'done', 'attention', 'skipped', 'failed') AND changed {recent}")["x"],
+                        saved=one(f"SELECT coalesce(sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float), 0) AS x {ready} AND r.ended {recent}")["x"],
+                        published=one("SELECT count(*) AS n FROM published"), scan=(one(f"SELECT {T('max(at)')} AS at FROM scans") or {}).get("at"), lost=one("SELECT count(*) AS n FROM runs WHERE outcome = 'lost'")["n"],
+                        trouble=rows(f"SELECT id, state, reason, {T('changed')} AS at FROM files WHERE state IN ('failed', 'error', 'attention') ORDER BY changed DESC LIMIT 200"),
+                        reasons=rows(r"SELECT regexp_replace(reason, '( \(|:| around ).*$', '') AS why, count(*) AS n FROM files WHERE here AND state = 'skipped' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
+                        now_running=rows(f"SELECT id, node, step, share, detail, {T('started')} AS started, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, facts->'old_bytes' AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
+                        hours=rows(f"SELECT {T("date_trunc('hour', r.ended)")} AS at, count(*) AS n, sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float) AS saved {ready} GROUP BY 1 ORDER BY 1"),
+                        last=rows(f"""SELECT r.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.state IN ('ready', 'attention') THEN r.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
+                        open=one("SELECT count(*) AS n FROM files f WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.token = f.token)")["n"])
+        r = self.db(q)
+        for x in r["last"]:
+            q = x.pop("facts"); x.update({k: q.get(k) for k in ("old_bytes", "new_bytes", "score", "score_low", "vmaf_worst_second", "crf", "codec", "height", "duration")})
+        for x in (*r["last"], *r["trouble"], *r["now_running"]):
+            x["name"] = self.name(x.pop("id"))
+        return r
+
     @staticmethod
     def scenes(q):
         """Where the final check looked. Older results only have the places, not the scores."""
@@ -261,13 +291,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def get(self):
         u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query)); S = self.site
-        if u.path == "/":
-            with open(os.path.join(HERE, "page.html"), "rb") as f:
+        if u.path in ("/", "/compare"):
+            with open(os.path.join(HERE, "overview.html" if u.path == "/" else "page.html"), "rb") as f:
                 return self.answer(200, f.read(), "text/html; charset=utf-8", Content_Security_Policy="default-src 'none'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         if u.path == "/favicon.ico":
             return self.answer(204)
         if u.path == "/healthz":
             return self.answer(200, dict(ok=True))
+        if u.path == "/api/overview":
+            return self.answer(200, S.overview())
         if u.path == "/api/videos":
             return self.answer(200, S.videos())
         if u.path == "/api/clip":

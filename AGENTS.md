@@ -25,7 +25,7 @@ Agents: never write to a real library, never use `--replace` outside of tests an
 | `fleet.py` | `scan`, `work`, `publish`, `resume`, `requeue`, `status`. Queue in Postgres, staging folder, statistics |
 | `job.py` | `process()`: the steps for one file, from the skip checks to the staged result. `verify()`: every check of the finished file. `Rules`: the limits. Never touches the library |
 | `media.py` | commands for ffmpeg and ssimulacra2, `eligible()` and `scan()` decide which files are suitable |
-| `web.py`, `page.html` | the page for comparing finished videos with their originals. Only reads files, writes only the table `verdicts` |
+| `web.py`, `overview.html`, `page.html` | the pages: the overview, and comparing finished videos with their originals. Only reads files, writes only the table `verdicts` |
 | `swap.py` | the only code that changes the library. Called by the publisher |
 | `Dockerfile` | tools, test image, published image |
 | `.github/` | build, tests, publishing, linting, Renovate |
@@ -165,7 +165,7 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 | `swap.py` | `swap`, and all of it on NFS |
 | `fleet.py` | `queue`, and on NFS with server kills |
 | `job.py`, `media.py`, tools | `media` |
-| `web.py`, `page.html` | `web`, and for `page.html` also `tests/browser.mjs` with a Chromium on the own computer |
+| `web.py`, `overview.html`, `page.html` | `web`, and for the pages also `tests/browser.mjs` with a Chromium on the own computer |
 
 - A new safeguard gets a test that fails without it. Write the test first and see it fail. Afterwards take the safeguard out once more and see that a test notices.
 - `EVIL` in `test_fleet.py` is code that runs inside the tested process, to stop it at an exact point or to make a call fail.

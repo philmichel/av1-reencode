@@ -57,7 +57,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends postgre
     && useradd -u 1000 tester
 # Debian's ffmpeg makes the clips, it has the old encoders
 ENV AV1_REENCODE_PG=/usr/lib/postgresql/19/bin AV1_REENCODE_CLIPS=/usr/bin/
-COPY *.py page.html /app/
+COPY *.py *.html /app/
 COPY tests /app/tests
 USER 1000:1000
 CMD ["tests/run.sh"]
@@ -66,7 +66,7 @@ FROM tools AS runtime
 LABEL org.opencontainers.image.source=https://github.com/philmichel/av1-reencode
 LABEL org.opencontainers.image.description="Re-encodes a video library to AV1 and safely replaces the originals"
 COPY LICENSE /usr/local/share/licenses/av1-reencode/
-COPY *.py page.html /app/
+COPY *.py *.html /app/
 ARG VERSION=dev
 ENV AV1_REENCODE_VERSION=$VERSION
 USER 1000:1000
