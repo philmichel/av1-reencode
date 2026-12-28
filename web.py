@@ -210,7 +210,8 @@ class Site:
         """For Prometheus: only numbers, no names."""
         def q(c):
             rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone()["x"]
-            return dict(files=[(f'{{state="{r["state"]}"}}', r["n"]) for r in rows("SELECT s AS state, count(f.id) AS n FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND (f.here OR s = 'attention') GROUP BY 1 ORDER BY 1")],
+            states = rows("SELECT s AS state, count(f.id) AS n, coalesce(sum(f.size), 0)::bigint AS size FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND (f.here OR s = 'attention') GROUP BY 1 ORDER BY 1")
+            return dict(**{k: [(f'{{state="{r["state"]}"}}', r[c]) for r in states] for k, c in (("files", "n"), ("file_bytes", "size"))},
                         runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT s AS outcome, count(r.token) AS n FROM unnest(array['ready', 'skipped', 'failed', 'error', 'retry', 'stopped', 'lost']) s LEFT JOIN runs r ON r.outcome = s GROUP BY 1 ORDER BY 1")],
                         workers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes'"))],
                         waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],

@@ -68,7 +68,7 @@ The start page shows how far it is, what the workers are doing, how much space i
 
 `/compare` shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
 
-`/metrics` has numbers for Prometheus, without any names. Worth an alert:
+`/metrics` has numbers for Prometheus, without any names. `av1_reencode_files` and `av1_reencode_file_bytes` show how far it is. Worth an alert:
 
 | Number | When |
 | --- | --- |
