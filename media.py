@@ -203,7 +203,7 @@ def timing(path, v):
     near = min(known, key=lambda f: abs(float(f) / mean - 1))
     fps = near if abs(float(near) / mean - 1) < .02 else Fraction(mean).limit_denominator(1000)
     last = max(rows, key=lambda x: float(x[0] if x[0] != "N/A" else x[1]) if x[0] != "N/A" or x[1] != "N/A" else -1e9)[2]   # how long the last picture stays
-    return dict(fps=fps, hold=float(last) if last not in ("N/A", "") and float(last) > 0 else 1 / mean, packets=len(rows), video_bytes=sum(int(x[3]) for x in rows), dur=len(rows) / mean)
+    return dict(fps=fps, hold=float(last) if last not in ("N/A", "") and float(last) > 0 else 1 / mean, packets=len(rows), times=t, video_bytes=sum(int(x[3]) for x in rows), dur=len(rows) / mean)
 
 
 def track_end(s, ext, unknown):
@@ -284,13 +284,18 @@ def picture_filter(v):
     return f"scale=in_range={r}:out_range={r},format=yuv420p10le"
 
 
+def group(fps):
+    """Pictures from one key frame to the next."""
+    return max(1, round(float(fps) * 5))
+
+
 def encode(src, v, fps, crf, out, seek=None, frames=None, crc=None, progress=()):
     """AV1 in an IVF file that starts at zero and has the frame times of the original. crc records every decoded frame that was sent to the encoder, with its time on the original's own clock."""
     w = v["width"]; tiles = 2 if w > 2600 else 1 if w > 1300 else 0
     c = ["nice", "-n", "15", FF + "ffmpeg", "-v", "error", *progress, "-xerror", "-y", "-noautorotate", "-threads", str(LP)]
     c += ["-ss", f"{seek:.3f}"] if seek is not None else ["-copyts"]
     one = ["-map", "0:V:0", "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-enc_time_base:v", "demux"]
-    c += ["-i", u(src), *one, "-vf", picture_filter(v) + ",setpts=PTS-STARTPTS", *(["-frames:v", str(frames)] if frames else []), "-c:v", "libsvtav1", "-preset", PRESET, "-crf", str(crf), "-g", str(max(1, round(float(fps) * 5))),
+    c += ["-i", u(src), *one, "-vf", picture_filter(v) + ",setpts=PTS-STARTPTS", *(["-frames:v", str(frames)] if frames else []), "-c:v", "libsvtav1", "-preset", PRESET, "-crf", str(crf), "-g", str(group(fps)),
           "-svtav1-params", f"tune=0:tile-columns={tiles}:lp={LP}", "-f", "ivf", u(out)]
     if crc:
         c += [*one, "-c:v", "rawvideo", "-f", "framecrc", u(crc)]
@@ -326,14 +331,13 @@ def ssimu2(ref, new):
     return float(run([S2, ref, new], 600).stdout.split()[0])
 
 
-def score_at(src, new, v, seek, frames, work):
-    """Average SSIMULACRA2 of six frames of a test encode that starts at seek."""
+def score_at(src, new, v, seek, idx, work):
+    """Average SSIMULACRA2 of the pictures idx of a test encode that starts at seek."""
     w = tempfile.mkdtemp(dir=work)
     try:
-        idx = [int(frames * x) for x in (.08, .25, .42, .58, .75, .92)]
         for n, a, s, k in (("r", src, seek, False), ("d", new, None, True)):
             os.mkdir(f"{w}/{n}")
             grab(a, v, s, idx, f"{w}/{n}", k)
-        return sum(ssimu2(f"{w}/r/{k}.png", f"{w}/d/{k}.png") for k in range(1, 7)) / 6
+        return sum(ssimu2(f"{w}/r/{k}.png", f"{w}/d/{k}.png") for k in range(1, len(idx) + 1)) / len(idx)
     finally:
         shutil.rmtree(w)

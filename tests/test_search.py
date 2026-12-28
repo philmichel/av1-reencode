@@ -15,6 +15,18 @@ for _ in range(N):
     if c is None: given_up += bool(good) and max(good) > 18 and trial(max(good))["avg"] > 65.7; continue
     if c not in good: bad += 1
     elif max(good) - c > 0: lost += trial(c)["ratio"] / trial(max(good))["ratio"] - 1
+# the scenes of the final check get their say before the whole video is encoded
+whole = smaller = wrong = 0
+for _ in range(N):
+    top, slope, spread, q0, q, harder = random.uniform(66, 90), random.uniform(.5, 1.6), random.uniform(0, 6), random.uniform(.1, .5), random.uniform(.05, .11), random.gauss(1, 2); tried = []
+    def one(c): a = top - slope * (c - 18); return dict(avg=a, low=a - spread, ratio=q0 * 2.718 ** (-q * (c - 18)))
+    def two(c): tried.append(c); a = one(c)["avg"] - harder; return dict(avg=a, low=a - spread, ratio=q0 * 2.718 ** (-q * (c - 18)))
+    fits = lambda c: all(r["avg"] >= 65 and r["low"] >= 60 for r in (one(c), two(c)))
+    try: c, r = job.find_both(one, two, R)
+    except M.Skip: continue
+    assert c in tried, "the scenes of the final check were not tried"
+    whole += 1; wrong += not fits(c); smaller += c < 36 and fits(c + 1)
+print(f"both sets of scenes: {whole} videos, {wrong} would score too low in the end, {smaller / whole:.1%} could be a little smaller"); assert whole > N / 2 and not wrong and smaller < whole * .3
 # names stay out of the log, however a tool or Python writes them
 for name in ("plain name", "Umläut {n} 100%", "na\udcefve \udce4", "it's \"q\"", "tab\there"):
     p = f"/lib/some dir ü/{name}.avi"; raw = os.fsencode(p)

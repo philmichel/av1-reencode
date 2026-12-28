@@ -105,7 +105,7 @@ SVT-AV1 4.3.1 inside ffmpeg 9.1, preset 4, tune 0, 10 bit. The highest CRF up to
 - all sound and subtitle tracks, same start and end, copied tracks identical bit for bit, converted sound in step with the original
 - plays from start to end without an error
 - a comparison of the whole video against the original finds no broken section (VMAF) and no single broken frame, neither in brightness nor in colour (PSNR)
-- the quality rule holds on scenes that were not used to choose the CRF
+- the quality rule holds in the finished file, in other scenes than those that the search starts with
 - damaged sound that can be copied is copied as it is, bit for bit. The new file is then no worse than the original, and nothing gets lost
 - the file that gets copied is the one that was checked, and it is read back from the library before the original goes
 
