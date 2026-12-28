@@ -37,9 +37,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
+      actions: read
       contents: read
+      pull-requests: read
     outputs:
-      pages_only: ${{ steps.changes.outputs.pages_only }}
+      tests: ${{ steps.changes.outputs.tests }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,17 +49,30 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      # nothing else uses the code of the pages. A push to main and a release always test everything
-      - name: See if only the pages have changed
+      # Nothing else uses the code of the pages. And what is on main has usually passed as a pull request already, file by file the same
+      - name: See what has to be tested
         id: changes
-        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
-          if grep -qvE '^(web\.py|[a-z]+\.html|tests/test_web\.py|tests/browser\.mjs|[A-Z]+\.md)$' <<< "$files"; then
-            echo "pages_only=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "pages_only=true" >> "$GITHUB_OUTPUT"
-          fi
+          tests=all
+          case $GITHUB_EVENT_NAME in
+            pull_request)
+              files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+              if ! grep -qvE '^(web\.py|[a-z]+\.html|tests/test_web\.py|tests/browser\.mjs|[A-Z]+\.md)$' <<< "$files"; then
+                tests=pages
+              fi ;;
+            push | release)
+              api=repos/$GITHUB_REPOSITORY tree=$(git rev-parse 'HEAD^{tree}')
+              for sha in $(gh api "$api/commits/$(git rev-parse HEAD)/pulls" -q '.[] | select(.merged_at) | .head.sha'); do
+                if [ "$(gh api "$api/git/commits/$sha" -q .tree.sha)" = "$tree" ] &&
+                  [ "$(gh api "$api/actions/workflows/build.yaml/runs?event=pull_request&status=success&head_sha=$sha" -q .total_count)" -gt 0 ]; then
+                  tests=none
+                fi
+              done ;;
+          esac
+          echo "::notice::tests: $tests"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
 
       - name: Setup Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -74,7 +89,7 @@ jobs:
   test:
     name: Test ${{ matrix.name }}
     needs: build
-    if: needs.build.outputs.pages_only != 'true'
+    if: needs.build.outputs.tests == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -90,8 +105,16 @@ jobs:
           - name: swap on NFS
             options: --privileged -u 0 -v /srv/x -e RESTART=3 -e SHARDS=4
             command: tests/nfs/run.sh
-          - name: whole videos
-            options: -e ONLY -e PARALLEL=4
+          - name: tools
+            command: tests/run.sh tools
+          - name: whole videos 1
+            options: -e ONLY -e PARALLEL=4 -e PART=0/3
+            command: tests/run.sh media
+          - name: whole videos 2
+            options: -e ONLY -e PARALLEL=4 -e PART=1/3
+            command: tests/run.sh media
+          - name: whole videos 3
+            options: -e ONLY -e PARALLEL=4 -e PART=2/3
             command: tests/run.sh media
     steps:
       - &checkout
@@ -129,12 +152,17 @@ jobs:
         run: docker run --rm ${{ matrix.options }} av1-reencode:test ${{ matrix.command }}
 
   pages:
-    name: Test pages
+    name: Test pages, ${{ matrix.part }}
     needs: build
+    if: needs.build.outputs.tests != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [frames, server]
     steps:
       - *checkout
 
@@ -143,12 +171,12 @@ jobs:
       - *image
 
       - name: Test
-        run: docker run --rm av1-reencode:test tests/run.sh web
+        run: docker run --rm av1-reencode:test tests/run.sh ${{ matrix.part }}
 
   publish:
     name: Publish
     needs: [test, pages]
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !failure() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

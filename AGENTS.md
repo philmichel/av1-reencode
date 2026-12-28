@@ -121,7 +121,7 @@ The `Dockerfile` is the only place that says which tools are used. It builds ffm
 - Everything else (base image, psycopg, GitHub Actions) Renovate merges once all tests have passed. Nothing gets published by that, it is part of the next release.
 - The image is amd64 only and runs as any user. It writes only to `--work` and to the staging folder.
 
-GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group. A pull request that changes nothing but the pages runs only `web`. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version, and with `latest` unless it is a pre-release such as `0.2.0-rc.1`. Deployments pin version and digest.
+GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group. A pull request that changes nothing but the pages runs only `web`. A push to `main` and a release run no tests if their files are the same as in a pull request that has passed, otherwise all of them. So a release takes about two minutes, unless a tool has changed: then wait for the build of `main` first, or both compile everything. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version, and with `latest` unless it is a pre-release such as `0.2.0-rc.1`. Deployments pin version and digest.
 
 A release gets a tag without a `v`, for example `gh release create 0.2.0 --generate-notes`. A new image restarts the workers and costs the encodes that are running, so collect changes that are not urgent. A maintainer decides about every release.
 
@@ -148,7 +148,7 @@ A release gets a tag without a `v`, for example `gh release create 0.2.0 --gener
 ```bash
 docker build --target test -t av1-reencode:test .
 T="docker run --rm -v $PWD:/app:ro av1-reencode:test"                      # with the mount no new build after an edit
-$T tests/run.sh swap                                                       # also queue, media or web, without a name all of them
+$T tests/run.sh swap                                                       # also queue, tools, media or web, without a name all of them
 $T sh -c 'ONLY=crash python3 tests/test_fleet.py /tmp/q 0'                 # a single one
 ```
 
@@ -164,7 +164,7 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 | --- | --- |
 | `swap.py` | `swap`, and all of it on NFS |
 | `fleet.py` | `queue`, and on NFS with server kills |
-| `job.py`, `media.py`, tools | `media` |
+| `job.py`, `media.py`, tools | `tools` and `media` |
 | `web.py`, `overview.html`, `page.html` | `web`, and for the pages also `tests/browser.mjs` with a Chromium on the own computer |
 
 - A new safeguard gets a test that fails without it. Write the test first and see it fail. Afterwards take the safeguard out once more and see that a test notices.

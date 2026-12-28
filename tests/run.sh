@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# run.sh [swap] [queue] [media] [web]   all tests of these groups, or of every group. Made for the image from the "test" stage of the Dockerfile.
-# SCRATCH is the folder for temporary files, CHAOS the seconds of random kills in the queue test, SHARDS and PARALLEL how much runs side by side.
+# run.sh [swap] [queue] [tools] [media] [web]   all tests of these groups, or of every group. web is frames and server, which can also run alone. Made for the image from the "test" stage of the Dockerfile.
+# SCRATCH is the folder for temporary files, CHAOS the seconds of random kills in the queue test, SHARDS and PARALLEL how much runs side by side. PART=0/3 runs only the first third of the media group.
 set -u; cd "$(dirname "$0")" || exit 1
 t=$(mktemp -d -p "${SCRATCH:-/tmp}"); trap 'rm -rf "$t"' EXIT; bad=0; names=(); pids=()
 start() { local n=$1; shift; "$@" > "$t/$n.log" 2>&1 & names+=("$n"); pids+=($!); }
@@ -12,7 +12,7 @@ finish() {
   done; names=(); pids=()
 }
 small() { if [ "$(nproc)" -lt 8 ]; then finish; fi; }   # one after another on a small machine, the tests have time limits
-[ $# = 0 ] && set -- swap queue media web
+[ $# = 0 ] && set -- swap queue tools media web
 for group; do
   s=$SECONDS
   case $group in
@@ -26,12 +26,15 @@ for group; do
     start queue2 env ONLY="^(?!.*($A))(?=.*($B))" python3 test_fleet.py "$t/q2" 0; small
     start queue3 env ONLY="^(?!.*($A|$B))" python3 test_fleet.py "$t/q3" 0; small
     start queue4 env ONLY=chaos python3 test_fleet.py "$t/q4" "${CHAOS:-20}"; finish ;;
+  tools)
+    start tools python3 test_tools.py "$t/tools"; start watch python3 test_watch.py "$t/watch"; finish ;;
   media)
-    start tools python3 test_tools.py "$t/tools"; start watch python3 test_watch.py "$t/watch"; finish
     start media python3 test_media.py "$t/media" "${ONLY:-}"; finish ;;
   web)
     start frames python3 test_web.py "$t/frames" frames; small
     start server python3 test_web.py "$t/server" server; finish ;;
+  frames | server)
+    start "$group" python3 test_web.py "$t/$group" "$group"; finish ;;
   *) echo "unknown group $group"; exit 2 ;;
   esac
   echo "$group took $((SECONDS - s)) s"
