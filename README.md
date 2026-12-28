@@ -64,7 +64,7 @@ python3 web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--p
 
 In the image: `--entrypoint python3 IMAGE /app/web.py ...`
 
-The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. Every square is a video, in the order of the queue. It updates itself.
+The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. Every square is a video, in the order of the queue. A click on it shows everything that is known about the video. The page updates itself.
 
 ![The start page, with invented data](docs/overview.png)
 
@@ -159,3 +159,5 @@ tests/browser.mjs CHROMIUM URL DIR   # the same page in a real browser
 ## Licence
 
 MIT. The image also contains ffmpeg (GPL 2 or later, because it is built with x264 from Debian), x264, SVT-AV1, dav1d, libvmaf and ssimulacra2. They are built from unchanged sources, the exact commits are in the `Dockerfile`, their licences in `/usr/local/share/licenses`.
+
+AV1 and its logo are trademarks of the Alliance for Open Media. This project is not affiliated with it.

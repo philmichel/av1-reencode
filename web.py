@@ -219,7 +219,24 @@ class Site:
             FROM files WHERE here ORDER BY priority DESC, id OFFSET %s LIMIT 1""", (n,)).fetchone())
         if not r:
             raise Missing("there is no such place")
-        r["name"] = self.name(r.pop("id")); return r
+        r["name"] = self.name(r["id"]); return r
+
+    def video(self, ident):
+        """Everything that is known about one video."""
+        def q(c):
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); T = lambda x: f"extract(epoch FROM {x})::float"
+            f = c.execute(f"""SELECT id, token, size, (mtime_ns / 1e9)::float AS modified, state, reason, result, {T('changed')} AS changed, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v,
+                CASE WHEN state = 'queued' THEN (SELECT count(*) FROM files g WHERE g.here AND g.state = 'queued' AND (g.priority > f.priority OR g.priority = f.priority AND g.id < f.id)) END AS ahead FROM files f WHERE id = %s AND here""", (ident,)).fetchone()
+            if not f:
+                raise Missing("this video is not there any more")
+            return f, c.execute(f"SELECT token, node, {T('started')} AS started, {T('ended')} AS ended, outcome, reason, step, share, detail, facts FROM runs WHERE id = %s OR token = %s ORDER BY runs.started DESC LIMIT 10", (ident, f["token"])).fetchall(), \
+                c.execute(f"SELECT good, place, note, {T('at')} AS at FROM verdicts WHERE token = %s ORDER BY n DESC LIMIT 1", (f["token"],)).fetchone()
+        f, runs, verdict = self.db(q); facts = f.pop("result") or next((r["facts"] for r in runs if r["facts"]), {}); f.pop("token")
+        if not facts.get("codec"):   # no worker has looked at it yet
+            with contextlib.suppress(Exception):
+                p = self.F.path(ident); facts = {**facts, **M.facts(p, M.probe(p))} if self.F.inside(p) else facts
+        now = {k: runs[0][k] for k in ("node", "step", "share", "detail")} if runs and f["state"] == "working" else None
+        return dict(f, name=self.name(f["id"]), facts={k: facts.get(k) for k in FACTS}, scenes=self.scenes(facts) if facts.get("new_bytes") else [], now=now, verdict=verdict, runs=[{k: r[k] for k in ("node", "started", "ended", "outcome", "reason")} for r in runs])
 
     def metrics(self):
         """For Prometheus: only numbers, no names."""
@@ -291,6 +308,9 @@ class Site:
         self.db(put)
 
 
+FACTS = "type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frames old_bytes new_bytes times tried".split()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version, server_version, sys_version, site = "HTTP/1.1", "av1-reencode", "", None
 
@@ -330,7 +350,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query)); S = self.site
         if u.path in ("/", "/compare"):
             with open(os.path.join(HERE, "overview.html" if u.path == "/" else "page.html"), "rb") as f:
-                return self.answer(200, f.read(), "text/html; charset=utf-8", Content_Security_Policy="default-src 'none'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                return self.answer(200, f.read(), "text/html; charset=utf-8", Content_Security_Policy="default-src 'none'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         if u.path == "/favicon.ico":
             return self.answer(204)
         if u.path == "/healthz":
@@ -341,6 +361,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, S.overview())
         if u.path == "/api/place":
             return self.answer(200, S.place(int(q.get("n", -1))))
+        if u.path == "/api/video":
+            return self.answer(200, S.video(q.get("id", "")))
         if u.path == "/api/videos":
             return self.answer(200, S.videos())
         if u.path == "/api/clip":
