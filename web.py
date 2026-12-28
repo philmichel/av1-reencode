@@ -199,7 +199,7 @@ class Site:
                         reasons=rows(r"SELECT regexp_replace(reason, '( \(|:| around ).*$', '') AS why, count(*) AS n FROM files WHERE here AND state = 'skipped' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
                         now_running=rows(f"SELECT id, node, step, share, detail, {T('started')} AS started, {T('since')} AS since, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, coalesce((SELECT size FROM files f WHERE f.token = runs.token), (facts->>'old_bytes')::float) AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
                         hours=rows(f"SELECT {T("date_trunc('hour', r.ended)")} AS at, count(*) AS n, sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float) AS saved {ready} GROUP BY 1 ORDER BY 1"),
-                        last=rows(f"""SELECT f.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.state IN ('ready', 'attention') THEN f.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
+                        last=rows(f"""SELECT f.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.here AND f.state IN ('ready', 'attention') THEN f.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
                         open=one("SELECT count(*) AS n FROM files f WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.token = f.token)")["n"])
             # one letter per file in the order of the queue, and where in there the files with a name on the page are
             m = c.execute("""WITH q AS (SELECT id, state, row_number() OVER (ORDER BY priority DESC, id) AS n FROM files WHERE here)
@@ -214,10 +214,10 @@ class Site:
             x["name"] = self.name(x["id"])
         return r
 
-    def place(self, n):
-        """The video at this place of the map."""
+    def place(self, n, scan):
+        """The video at this place of the map, as long as there was no scan since the map was drawn. Only a scan moves the places."""
         r = n >= 0 and self.db(lambda c: c.execute("""SELECT id, state, reason, result->'old_bytes' AS old_bytes, result->'new_bytes' AS new_bytes, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v
-            FROM files WHERE here ORDER BY priority DESC, id OFFSET %s LIMIT 1""", (n,)).fetchone())
+            FROM files WHERE here AND %s = (SELECT coalesce(extract(epoch FROM max(at))::float::text, '') FROM scans) ORDER BY priority DESC, id OFFSET %s LIMIT 1""", (scan, n)).fetchone())
         if not r:
             raise Missing("there is no such place")
         r["name"] = self.name(r["id"]); return r
@@ -226,7 +226,7 @@ class Site:
         """Everything that is known about one video."""
         def q(c):
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); T = lambda x: f"extract(epoch FROM {x})::float"
-            f = c.execute(f"""SELECT id, token, here, size, (mtime_ns / 1e9)::float AS modified, state, reason, result, {T('changed')} AS changed, CASE WHEN state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v,
+            f = c.execute(f"""SELECT id, token, here, size, (mtime_ns / 1e9)::float AS modified, state, reason, result, {T('changed')} AS changed, CASE WHEN here AND state IN ('ready', 'attention') AND result IS NOT NULL THEN id || '-' || token END AS v,
                 CASE WHEN state = 'queued' THEN (SELECT count(*) FROM files g WHERE g.here AND g.state = 'queued' AND g.not_before <= now() AND (g.priority > f.priority OR g.priority = f.priority AND g.id < f.id)) END AS ahead, CASE WHEN state = 'queued' AND not_before > now() THEN {T('not_before')} END AS later FROM files f WHERE id = %s""", (ident,)).fetchone()
             if not f:
                 raise Missing("this video is not there any more")
@@ -309,7 +309,7 @@ class Site:
         self.db(put)
 
 
-FACTS = "target type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frame_worst frame_worst_at frames old_bytes new_bytes times tried".split()
+FACTS = "target type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frame_worst frame_worst_at frames lost old_bytes new_bytes times tried".split()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -361,7 +361,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/overview":
             return self.answer(200, S.overview())
         if u.path == "/api/place":
-            return self.answer(200, S.place(int(q.get("n", -1))))
+            return self.answer(200, S.place(int(q.get("n", -1)), q.get("scan", "")))
         if u.path == "/api/video":
             return self.answer(200, S.video(q.get("id", "")))
         if u.path == "/api/videos":
