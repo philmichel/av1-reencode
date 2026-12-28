@@ -475,6 +475,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
         raise M.Skip("the file is gone") from None
     if not os.path.isfile(path) or os.path.islink(path):
         raise M.Skip("not a regular file")
+    watch.facts.update(old_bytes=s.st_size)
     if s.st_nlink != 1:
         raise M.Skip("has other hard links")
     if s.st_size < rules.min_size:
