@@ -2,7 +2,7 @@
 serve keeps the page running on port 8080, with videos that a real worker made."""
 import http.client, json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
-os.environ["AV1_REENCODE_FFMPEG"] = os.environ.get("AV1_REENCODE_CLIPS", "")   # the page has an ordinary ffmpeg with x264
+OLD = os.environ.get("AV1_REENCODE_CLIPS", "")   # an ffmpeg that has the old encoders. The page takes the one of the image
 W = os.path.abspath(sys.argv[1]); sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import media as M, web
 shutil.rmtree(W, ignore_errors=True); os.makedirs(W); bad = []; checks = 0
@@ -10,7 +10,7 @@ def check(what, ok, more=""):
     global checks
     checks += 1
     if not ok: bad.append(what); print("FAIL", what, str(more)[:600], flush=True)
-def ff(*a): r = subprocess.run([M.FF + "ffmpeg", "-v", "error", "-y", *map(str, a)], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-500:]
+def ff(*a): r = subprocess.run([OLD + "ffmpeg", "-v", "error", "-y", *map(str, a)], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-500:]
 # 16 blocks of 40 pixels at the top say which frame it is, the rest moves
 NUM = "geq=lum='if(lt(Y,40),if(mod(floor(N/pow(2,floor(X/40))),2),235,16),lum(X,Y))':cb='if(lt(Y,40),128,cb(X,Y))':cr='if(lt(Y,40),128,cr(X,Y))'"
 SRC = lambda rate="25", d=40: ["-f", "lavfi", "-i", f"testsrc2=s=640x360:r={rate}:d={d},gblur=2,format=yuv420p,{NUM}", "-f", "lavfi", "-i", f"sine=d={d}"]
@@ -32,7 +32,7 @@ def farm(names):
     lib, st, db = W + "/lib", W + "/staging", W + "/db"; [os.makedirs(x) for x in (lib + "/sub", st, W + "/w", W + "/cache")]
     for n, d in names.items(): ff(*SRC("30000/1001", d), "-c:v", "libx264", "-preset", "veryfast", "-crf", "4", "-c:a", "aac", f"{lib}/sub/{n}")
     subprocess.run([PG + "initdb", "-D", db, "-U", "t", "-A", "trust", "-E", "UTF8", "--no-sync"], check=True, stdout=subprocess.DEVNULL); open(db + "/postgresql.conf", "a").write(f"\nlisten_addresses=''\nunix_socket_directories='{W}'\n")
-    subprocess.run([PG + "pg_ctl", "-D", db, "-w", "-l", W + "/pg.log", "start"], check=True, stdout=subprocess.DEVNULL); os.environ.update(PGHOST=W, PGUSER="t", PGDATABASE="postgres"); env = {**os.environ, "AV1_REENCODE_FFMPEG": "/usr/local/bin/"}
+    subprocess.run([PG + "pg_ctl", "-D", db, "-w", "-l", W + "/pg.log", "start"], check=True, stdout=subprocess.DEVNULL); os.environ.update(PGHOST=W, PGUSER="t", PGDATABASE="postgres"); env = {**os.environ}
     for a in (["scan"], ["work", "--once", "--work", W + "/w"]): subprocess.run([sys.executable, HERE + "/fleet.py", *a, "--library", lib, "--staging", st, "--min-size", "0", "--settle", "0"], check=True, env=env)
     return lib, st, subprocess.Popen([sys.executable, HERE + "/web.py", "--library", lib, "--staging", st, "--cache", W + "/cache"], env=env, stdout=open(W + "/web.out", "w"), stderr=open(W + "/web.err", "w"))
 def sql(q): return subprocess.run([PG + "psql", "-qAt", "-c", q], capture_output=True, text=True, check=True).stdout.split()
@@ -46,25 +46,27 @@ def server():
         while "ready" not in open(W + "/web.out").read() and time.time() < end: time.sleep(.1)
         s, h, b = ask("/"); check("the page", s == 200 and b.startswith(b"<!DOCTYPE") and "default-src 'none'" in h["Content-Security-Policy"], (s, b[:80]))
         s, _, x = ask("/api/videos"); v = x[0] if x else {}; check("the list", s == 200 and len(x) == 1 and v["name"] == "sub/secret name <b>.mp4" and v["good"] is None and v["scenes"] and v["scenes"][0]["score"] and v["vmaf_worst_at"] is not None, x)
-        V = v["v"]; s, _, c = ask(f"/api/clip?v={V}&t=9"); s2, _, c2 = ask(f"/api/clip?v={V}&k={c['first']}"); check("a clip", s == s2 == 200 and c == c2 and c["sure"] and c["first"] == 240 and c["frames"] == 240 and c["total"] == 1919, (c, c2))
+        V = v["v"]; s, _, c = ask(f"/api/clip?v={V}&t=9"); s2, _, c2 = ask(f"/api/clip?v={V}&k={c['first']}"); check("a clip", s == s2 == 200 and c["sure"] and c["first"] == 240 and c["frames"] == len(c["times"]) == 240 and c["total"] == 1919 and c["at"] == 270 and {**c2, "at": 270} == c, (c, c2))
         s, h, b = ask("/" + c["url"]); s2, h2, b2 = ask("/" + c["url"], Range="bytes=10-19"); s3, _, b3 = ask("/" + c["url"], Range="bytes=-7"); s4, _, _ = ask("/" + c["url"], Range=f"bytes={len(b)}-"); check("parts of a clip", (s, s2, s3, s4) == (200, 206, 206, 416) and b2 == b[10:20] and b3 == b[-7:] and h2["Content-Range"] == f"bytes 10-19/{len(b)}", (s, s2, s3, s4))
         open(W + "/c.mp4", "wb").write(b); q = numbers(W + "/c.mp4", 640, 736, [(20, 40, 14, 0), (380, 40, 14, 0), (728, 32, 12, 0)], 0, 0); check("its frames", [x[0] for x in q] == [x[1] for x in q] == list(range(240, 480)) and [x[2] for x in q] == list(range(240)), q[:3])
         s, h, b = ask(f"/api/still?v={V}&k=345"); open(W + "/s.png", "wb").write(b); check("a still", s == 200 and h["Content-Type"] == "image/png" and numbers(W + "/s.png", 640, 720, [(20, 40, 14, 0), (380, 40, 14, 0)], 0, 0) == [[345, 345]], (s, b[:100]))
         with ThreadPoolExecutor(8) as ex: r = list(ex.map(lambda i: ask(f"/api/clip?v={V}&k=1900")[2], range(8)))
-        check("many ask for the same clip", all(x == r[0] and x["frames"] == 239 for x in r) and len(os.listdir(W + "/cache/compare")) == 3, (r[:2], os.listdir(W + "/cache/compare")))
+        check("many ask for the same clip", all(x == r[0] and x.get("frames") == 239 for x in r) and len(os.listdir(W + "/cache/compare")) == 3, (r[:2], os.listdir(W + "/cache/compare")))
         bad = [f"/api/still?v={V}&k=1919", f"/api/still?v={V}&k=-1", "/api/clip?v=" + "0" * 16 + "-" + "0" * 16, "/api/clip?v=../../x", "/media/../../db/PG_VERSION", "/media/x.mp4", "/web.py", "/nothing"]; check("what is not there", all(ask(b)[0] in (404, 500) for b in bad) and all(ask(b)[0] == 404 for b in bad[3:]), [ask(b)[0] for b in bad])
-        N = dict(v=V, good=False, place=3.5, blind=True, note="soft  "); check("a verdict only from this page", ask("/api/verdict", N)[0] == ask("/api/verdict", N, Content_Type="text/plain")[0] == ask("/api/verdict", N, **J, Sec_Fetch_Site="cross-site")[0] == 403 and sql("SELECT count(*) FROM verdicts") == ["0"])
+        N = dict(v=V, good=False, k=105, blind=True, note="soft  "); check("a verdict only from this page", ask("/api/verdict", N)[0] == ask("/api/verdict", N, Content_Type="text/plain")[0] == ask("/api/verdict", N, **J, Sec_Fetch_Site="cross-site")[0] == 403 and sql("SELECT count(*) FROM verdicts") == ["0"])
         check("a damaged verdict", ask("/api/verdict", "{", **J)[0] == ask("/api/verdict", [1], **J)[0] == 400 and ask("/api/verdict", {**N, "good": 1}, **J)[0] == ask("/api/verdict", {**N, "v": "0" * 16 + "-" + "0" * 16}, **J)[0] == 404 and sql("SELECT count(*) FROM verdicts") == ["0"])
-        check("not good, then good", ask("/api/verdict", N, **J)[0] == 200 and ask("/api/videos")[2][0]["good"] is False and ask("/api/verdict", {**N, "good": True}, **J)[0] == 200 and ask("/api/videos")[2][0]["good"] is True and sql("SELECT good, place, blind, token = split_part('" + V + "', '-', 2) FROM verdicts ORDER BY n") == ["f|3.5|t|t", "t|3.5|t|t"], sql("SELECT * FROM verdicts"))
+        check("not good, then good", ask("/api/verdict", N, **J)[0] == 200 and ask("/api/videos")[2][0]["good"] is False and ask("/api/verdict", {**N, "good": True}, **J)[0] == 200 and ask("/api/videos")[2][0]["good"] is True and sql("SELECT good, place, blind, token = split_part('" + V + "', '-', 2) FROM verdicts ORDER BY n") == ["f|3.5035|t|t", "t|3.5035|t|t"], sql("SELECT * FROM verdicts"))
         s, _, b = ask("/api/clip?v=" + V + "&t=x"); check("an error", s == 500 and "error" in b, (s, b))
-        os.rename(lib + "/sub", lib + "/other"); web_ = ask(f"/api/clip?v={V}&k=300"); check("the original is gone, but the clip is there", web_[0] == 200, web_); os.rename(lib + "/other", lib + "/sub")
+        os.rename(lib + "/sub", lib + "/other"); web_ = ask(f"/api/clip?v={V}&k=300"); check("the original is gone", web_[0] == 404, web_); os.rename(lib + "/other", lib + "/sub")
+        f = lib + "/sub/secret name <b>.mp4"; b, m = open(f, "rb").read(), os.stat(f).st_mtime_ns; open(f, "ab").write(b"x"); web_ = [ask(f"/api/clip?v={V}&k=300"), ask("/api/verdict", N, **J)]; check("the original has changed", all(x[0] == 404 and "changed" in x[2]["error"] for x in web_), web_); open(f, "wb").write(b); os.utime(f, ns=(m, m)); check("and is back", ask(f"/api/clip?v={V}&k=300")[0] == 200)
+        r = subprocess.run([sys.executable, HERE + "/web.py", "--library", lib, "--staging", st, "--cache", st + "/files"], capture_output=True, text=True); check("no cache in the staging folder", r.returncode == 1 and "cache" in r.stderr, r.stderr)
         t = open(W + "/web.err").read() + open(W + "/web.out").read(); check("no names in the log", "secret" not in t and V not in t, t)
         check("nothing else was written", sorted(os.listdir(lib + "/sub")) == ["secret name <b>.mp4"] and len(os.listdir(st + "/files")) == 2, os.listdir(st + "/files"))
     finally: p.terminate(); subprocess.run([PG + "pg_ctl", "-D", W + "/db", "-m", "immediate", "stop"], stdout=subprocess.DEVNULL)
 def one(name):
     d = f"{W}/{name}.d"; os.makedirs(d); o, n = f"{d}/{name}", f"{d}/new"; KINDS[name](o)
-    ff("-i", o, "-map", "0:V:0", "-map", "0:a:0?", "-fps_mode", "passthrough", "-c:v", "libsvtav1", "-preset", "10", "-crf", "6", "-pix_fmt", "yuv420p10le", "-c:a", "aac", "-f", "mp4", n)
-    p = web.Pair(o, n); total = len(p.times); L = 200; said = []; t = 0
+    M.run([M.FF + "ffmpeg", "-v", "error", "-y", "-i", o, "-map", "0:V:0", "-map", "0:a:0?", "-fps_mode", "passthrough", "-c:v", "libsvtav1", "-preset", "10", "-crf", "6", "-pix_fmt", "yuv420p10le", "-c:a", "aac", "-f", "mp4", n])
+    p = web.Pair(o, n); total = len(p.times); L = 200; check(f"{name}: every frame is found by its stored time", all(p.at(round(x, 3)) == i for i, x in enumerate(p.times))); said = []; t = 0
     turned = name.startswith("rotated"); top = [(20, 40, 14, 0), (380, 40, 14, 0)] if not turned else [(340, 40, 14, 15), (700, 40, 14, 15)]
     for k in (0, 1, 317, total // 2 + 3, total - 60):
         s = time.time(); c = p.clip(k, min(L, total - k), f"{d}/c{k}.mp4"); t = max(t, time.time() - s); q = numbers(f"{d}/c{k}.mp4", 640, 736, [*top, (728, 32, 12, 0)], 0, 0)

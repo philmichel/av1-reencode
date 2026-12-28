@@ -2,9 +2,9 @@
 
 web.py --library DIR --staging DIR --cache DIR [--port 8080]
 
-A browser cannot keep two videos on the same frame. So both versions go into one video, the original above the new one, and the page takes that picture apart again. Below them is a strip with the number of the frame in black and white blocks, so the page knows which frame it shows and can ask for exactly that one without any loss.
+A browser cannot keep two videos on the same frame. So both versions go into one video, the original above the new one, and the page takes that picture apart again. Below them is a strip with the number of the frame in black and white blocks, so the page knows which frame it shows and can ask for exactly that one without compressing it again.
 There is no login. It has to run behind something that asks for one."""
-import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, shutil, subprocess, sys, threading, time, traceback, urllib.parse
+import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, shutil, stat, sys, threading, time, traceback, urllib.parse
 from fractions import Fraction
 import fleet, job, media as M, swap
 
@@ -27,8 +27,8 @@ def ffmpeg(*a, timeout=300):
 
 class Pair:
     """An original and its new version. They have the same frames, that was checked when the video was made, so frame k of one belongs to frame k of the other."""
-    def __init__(self, old, new):
-        self.old, self.new, self.shift = old, new, {}
+    def __init__(self, old, new, shift=None):
+        self.old, self.new, self.shift = old, new, {} if shift is None else shift
         p, q = M.probe(old), M.probe(new); self.v, self.n = (M.kinds(x)[0][0] for x in (p, q))
         rows = sorted(x[0] for x in job.packets(new, "v", 0)); self.times = [x - rows[0] for x in rows]
         self.rate = Fraction((len(rows) - 1) / self.times[-1]).limit_denominator(1001); self.fps = float(self.rate); self.sound = bool(M.kinds(q)[2])
@@ -78,17 +78,22 @@ class Pair:
         for again in (True, False):
             sound = ["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", f"{n / self.fps:.3f}"] if self.sound else []
             files, wait = self.inputs(k)
-            ffmpeg(*files, "-filter_complex", g(wait), "-map", "[v]", "-r", self.rate, "-c:v", "libx264", "-preset", "veryfast", "-crf", "13", "-maxrate", "60M", "-bufsize", "60M", "-g", "12",
-                   "-color_range", "pc" if self.full else "tv", "-colorspace", self.matrix, "-color_primaries", self.matrix, "-color_trc", self.matrix, *sound, "-movflags", "+faststart", "-f", "mp4", M.u(out),
-                   *(y for s in "xy" for y in ("-map", f"[{s}]", "-fps_mode", "passthrough", "-f", "rawvideo", M.u(f"{out}.{s}"))))
-            a, b = (open(f"{out}.{s}", "rb").read() for s in "xy"); [os.unlink(f"{out}.{s}") for s in "xy"]
+            try:
+                ffmpeg(*files, "-filter_complex", g(wait), "-map", "[v]", "-r", self.rate, "-c:v", "libx264", "-preset", "veryfast", "-crf", "13", "-maxrate", "60M", "-bufsize", "60M", "-g", "12",
+                       "-color_range", "pc" if self.full else "tv", "-colorspace", self.matrix, "-color_primaries", self.matrix, "-color_trc", self.matrix, *sound, "-movflags", "+faststart", "-f", "mp4", M.u(out),
+                       *(y for s in "xy" for y in ("-map", f"[{s}]", "-fps_mode", "passthrough", "-f", "rawvideo", M.u(f"{out}.{s}"))))
+                a, b = (open(f"{out}.{s}", "rb").read() for s in "xy")
+            finally:
+                for s in "xy":
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(f"{out}.{s}")
             d, sure = beside(a, b)
             if d and again:
                 self.shift[k] = self.shift.get(k, 0) + d; continue
-            return dict(frames=min(len(a), len(b)) // (64 * 36), block=size, sure=sure and not d and len(a) == len(b))
+            return dict(frames=len(b) // (64 * 36), block=size, sure=sure and not d and len(a) == len(b))
 
     def still(self, k, out):
-        """Frame k of both without any loss, one above the other."""
+        """Frame k of both, not compressed again, one above the other."""
         files, wait = self.inputs(k); g = self.both(wait, 1, f"[a][b]vstack,scale=in_range={'full' if self.full else 'limited'}:out_range=full:in_color_matrix={self.matrix}:flags=accurate_rnd+full_chroma_int,format=rgb24[v]")
         ffmpeg(*files, "-filter_complex", g, "-map", "[v]", "-frames:v", 1, "-c:v", "png", "-compression_level", 1, "-f", "image2", "-update", 1, M.u(out))
 
@@ -116,7 +121,10 @@ class Cache:
     def get(self, key, ext, make):
         name = hashlib.sha256(key.encode()).hexdigest()[:24] + ext; p = os.path.join(self.d, name)
         with self.busy[name]:
-            if name not in self.info:
+            with self.lock:   # trim() must not take it away in between
+                if (r := self.info.get(name)) is not None:
+                    os.utime(p)
+            if r is None:
                 self.trim()
                 try:
                     r = make(p + ".part") or {}
@@ -124,9 +132,9 @@ class Cache:
                 finally:
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(p + ".part")
-                self.info[name] = r
-            os.utime(p)
-            return name, self.info[name]
+                with self.lock:
+                    self.info[name] = r
+            return name, r
 
     def trim(self):
         with self.lock:
@@ -139,7 +147,7 @@ class Cache:
 
 class Site:
     def __init__(self, x):
-        self.F = fleet.Folder(x.staging, x.library); self.cache = Cache(x.cache); self.pairs, self.lock = {}, threading.Lock(); self.local = threading.local()
+        self.F = fleet.Folder(x.staging, x.library); self.cache = Cache(x.cache); self.pairs, self.shifts, self.lock = {}, collections.defaultdict(dict), threading.Lock(); self.local = threading.local()
 
     def db(self, fn):
         if not hasattr(self.local, "db"):
@@ -174,21 +182,26 @@ class Site:
     def pair(self, v):
         if not (m := re.fullmatch(r"([0-9a-f]{16})-([0-9a-f]{16})", v)):
             raise Missing("no such video")
+        f = self.db(lambda c: c.execute("SELECT size, mtime_ns FROM files WHERE id = %s AND token = %s", (m[1], m[2])).fetchone())
+        if not f:
+            raise Missing("this video is not there any more")
         with self.lock:
+            old, new = self.F.path(m[1]), self.F.video(m[1], m[2]); s = swap.fresh(old) if os.path.isdir(os.path.dirname(old)) else None
+            if not new or s is None or not stat.S_ISREG(s.st_mode) or not self.F.inside(old):
+                raise Missing("the original or the new video is gone")
+            if (s.st_size, s.st_mtime_ns) != (f["size"], f["mtime_ns"]):
+                raise Missing("the original has changed since")
             if v not in self.pairs:
-                old, new = self.F.path(m[1]), self.F.video(m[1], m[2])
-                if not new or not self.F.inside(old) or not os.path.isfile(old):
-                    raise Missing("the original or the new video is gone")
                 if len(self.pairs) > 30:
                     self.pairs.pop(next(iter(self.pairs)))
-                self.pairs[v] = Pair(old, new)
+                self.pairs[v] = Pair(old, new, self.shifts[v])
             return self.pairs[v]
 
     def clip(self, v, k=None, t=0):
         """The clip that contains frame k or second t. Clips lie on a fixed grid, so the next one fits exactly behind it."""
-        p = self.pair(v); n = min(2 ** BITS - 1, max(1, round(SECONDS * p.fps))); k = min(len(p.times) - 1, max(0, p.at(t) if k is None else k)) // n * n; n = min(n, len(p.times) - k)
+        p = self.pair(v); n = min(2 ** BITS - 1, max(1, round(SECONDS * p.fps))); at = min(len(p.times) - 1, max(0, p.at(t) if k is None else k)); k = at // n * n; n = min(n, len(p.times) - k)
         name, r = self.cache.get(f"{v} {k} {n}", ".mp4", lambda out: p.clip(k, n, out))
-        return dict(url=f"media/{name}", first=k, frames=r["frames"], sure=r["sure"], fps=p.fps, start=p.times[k], total=len(p.times), length=p.times[-1], w=p.w, h=p.h, sar=p.sar, bits=BITS, strip=STRIP, sound=p.sound, block=r["block"])
+        return dict(url=f"media/{name}", at=at, first=k, frames=r["frames"], times=[round(x, 3) for x in p.times[k:k + n]], sure=r["sure"], fps=p.fps, total=len(p.times), length=p.times[-1], w=p.w, h=p.h, sar=p.sar, bits=BITS, strip=STRIP, sound=p.sound, block=r["block"])
 
     def still(self, v, k):
         p = self.pair(v)
@@ -203,11 +216,11 @@ class Site:
         m = re.fullmatch(r"([0-9a-f]{16})-([0-9a-f]{16})", str(q.get("v")))
         if not m or type(q.get("good")) is not bool:
             raise Missing("a verdict needs a video and an answer")
-        place = q.get("place"); note = str(q.get("note") or "")[:2000] or None
+        k = q.get("k"); p = self.pair(m[0]).times if k is not None else []; place = p[k] if type(k) is int and 0 <= k < len(p) else None; note = str(q.get("note") or "")[:2000] or None
         def put(c):
             if not c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s", (m[1], m[2])).fetchone():
                 raise Missing("this video is not there any more")
-            c.execute("INSERT INTO verdicts (id, token, good, place, blind, note) VALUES (%s, %s, %s, %s, %s, %s)", (m[1], m[2], q["good"], float(place) if isinstance(place, (int, float)) else None, bool(q.get("blind")), note))
+            c.execute("INSERT INTO verdicts (id, token, good, place, blind, note) VALUES (%s, %s, %s, %s, %s, %s)", (m[1], m[2], q["good"], place, bool(q.get("blind")), note))
         self.db(put)
 
 
@@ -314,7 +327,9 @@ def main():
     A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ("library", "staging", "cache"):
         A.add_argument("--" + k, required=True)
-    A.add_argument("--port", type=int, default=8080); x = A.parse_args()
+    A.add_argument("--port", type=int, default=8080); x = A.parse_args(); c = os.path.realpath(x.cache)
+    if any(os.path.commonpath([c, os.path.realpath(d)]) == os.path.realpath(d) for d in (x.library, x.staging)):
+        sys.exit("the cache gets emptied at every start, it must not be inside the library or the staging folder")
     s = Site(x); farm = s.F.farm(same_path=False); s.db(lambda c: fleet.setup(c, farm)); Handler.site = s
     print("ready", flush=True); Server(("", x.port), Handler).serve_forever()
 

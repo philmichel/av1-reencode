@@ -93,7 +93,7 @@ async function go(q, start) {
     if (!c) c = await load(f !== undefined ? "k=" + f : "t=" + q.t);
     if (me !== turn) { if (c !== clip && c !== next) drop(c); return; }
     if (c !== clip) { if (clip !== next) drop(clip); if (c === next) next = null; clip = c; }
-    const at = f !== undefined ? f - c.m.first : Math.max(0, Math.min(c.m.frames - 1, Math.round((q.t - c.m.start) * c.m.fps)));
+    const at = (f ?? c.m.at) - c.m.first;
     await new Promise(ok => { c.el.requestVideoFrameCallback(ok); c.el.currentTime = (at + .5) / c.m.fps; setTimeout(ok, 1500); });
     if (me !== turn) return;
     take(c); say(c.m.sure ? "" : "Both versions may be some frames apart here"); ahead(me); if (start) play(); else exact(k, me);
@@ -149,9 +149,10 @@ function draw() {
   if (see.mode === "wipe") { G.save(); G.beginPath(); G.rect(b.line, 0, w, h); G.clip(); half(1); G.restore(); G.fillStyle = "#fff"; G.fillRect(Math.round(b.line) - R / 2, Math.max(0, b.y), R, Math.min(h, b.dh)); }
   $("ta").style.visibility = see.mode === "b" ? "hidden" : ""; $("tb").style.visibility = see.mode === "a" ? "hidden" : "";
 }
+const when = f => clip.m.times[f - clip.m.first] ?? f / clip.m.fps;   /* seconds in the original */
 function where() {
-  if (!clip) return; const m = clip.m; $("pos").style.left = 100 * k / Math.max(1, m.total - 1) + "%"; $("have").style.left = 100 * m.first / m.total + "%"; $("have").style.width = 100 * m.frames / m.total + "%";
-  $("now").textContent = clock(k / m.fps) + " · frame " + k + (playing ? "" : src && src.exact && src.k === k ? " · exact" : " · loading");
+  if (!clip) return; const m = clip.m; $("pos").style.left = 100 * when(k) / m.length + "%"; $("have").style.left = 100 * when(m.first) / m.length + "%"; $("have").style.width = 100 * (when(m.first + m.frames - 1) - when(m.first)) / m.length + "%";
+  $("now").textContent = clock(when(k)) + " · frame " + k + (playing ? "" : src && src.exact && src.k === k ? " · exact" : " · loading");
 }
 function name(s) { return blind ? "AB"[s] : ["Original", "New"][s ^ turned]; }
 function buttons() {
@@ -187,7 +188,7 @@ function show() {
   }));
 }
 function choose(v) {
-  turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); draw(); show(); buttons();
+  turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); $("text").value = ""; draw(); show(); buttons();
   $("time").querySelectorAll(".mark").forEach(x => x.remove());
   cur.places.forEach((p, i) => { const m = document.createElement("button"); m.className = "mark " + p.kind; m.style.left = 100 * p.t / v.duration + "%"; m.title = p.what + " at " + clock(p.t); m.setAttribute("aria-label", m.title); m.onclick = e => { e.stopPropagation(); m.blur(); jump(i); }; $("time").append(m); });
   if (cur.places.length) jump(0); else go({ t: 0 }, true);
@@ -195,7 +196,8 @@ function choose(v) {
 async function verdict(good, note) {
   if (!cur) return; const v = cur;
   try {
-    await api("api/verdict", { v: v.v, good, blind, note, place: clip ? k / clip.m.fps : null }); v.good = good; $("note").classList.remove("on"); $("text").value = "";
+    await api("api/verdict", { v: v.v, good, blind, note, k: clip ? k : null }); v.good = good; if (cur !== v) { show(); return; }
+    $("note").classList.remove("on"); $("text").value = "";
     const n = after_this(v); if (n) choose(n); else { show(); say("Saved. That was the last one."); }
   } catch (e) { say("Not saved: " + e.message); }
 }
@@ -211,6 +213,7 @@ const keys = { " ": "play", ArrowLeft: "back", ArrowRight: "fwd", w: "wipe", 1: 
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.target.id === "text") { if (e.key === "Escape") $("never").click(); return; }
   if (e.shiftKey && clip && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); go({ k: Math.max(0, Math.min(clip.m.total - 1, k + Math.round((e.key === "ArrowLeft" ? -2 : 2) * clip.m.fps))) }, playing); return; }
+  if ((e.key === " " || e.key === "Enter") && e.target.closest("button")) return;   /* reached with the Tab key */
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (f && !(e.repeat && f !== "back" && f !== "fwd")) { e.preventDefault(); does[f](); }
 });
 $("note").onsubmit = e => { e.preventDefault(); verdict(false, $("text").value); }; $("never").onclick = () => { $("note").classList.remove("on"); $("text").blur(); };
@@ -223,7 +226,7 @@ C.onpointermove = e => {
 };
 C.onpointerup = C.onpointercancel = () => { drag = null; };
 C.addEventListener("wheel", e => { e.preventDefault(); if (!clip) return; const fit = Math.min(C.width / clip.m.w / clip.m.sar, C.height / clip.m.h), z = Math.min(8, (see.zoom || fit) * 2 ** (-e.deltaY / 300)); zoom(z <= fit * 1.02 ? 0 : z, e); }, { passive: false });
-$("time").onclick = e => { if (clip) { const r = $("time").getBoundingClientRect(); go({ k: Math.round((e.clientX - r.left) / r.width * (clip.m.total - 1)) }, playing); } };
+$("time").onclick = e => { if (clip) { const r = $("time").getBoundingClientRect(); go({ t: (e.clientX - r.left) / r.width * clip.m.length }, playing); } };
 new ResizeObserver(draw).observe($("stage"));
 document.addEventListener("fullscreenchange", () => document.body.classList.toggle("wide", !!document.fullscreenElement));
 

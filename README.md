@@ -58,10 +58,12 @@ The tables carry the number of their layout. A newer program brings older tables
 ## Comparing by eye
 
 ```text
-web.py --library DIR --staging DIR --cache DIR [--port 8080]
+python3 web.py --library DIR --staging DIR --cache DIR [--port 8080]
 ```
 
-A page that shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files without any further loss, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
+In the image: `--entrypoint python3 IMAGE /app/web.py ...`
+
+A page that shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
 
 Both versions are always on the same frame, because the page gets them as one video, one above the other, made on demand for the eight seconds around the place. It only reads the library and the staging folder. **It has no login**, so it needs something in front of it that asks for one.
 
@@ -140,4 +142,4 @@ tests/browser.mjs CHROMIUM URL DIR   # the same page in a real browser
 
 ## Licence
 
-MIT. The image also contains ffmpeg (GPL 2 or later, because it is built with x264), x264, SVT-AV1, dav1d, libvmaf and ssimulacra2. They are built from unchanged sources, the exact commits are in the `Dockerfile`, their licences in `/usr/local/share/licenses`.
+MIT. The image also contains ffmpeg (GPL 2 or later, because it is built with x264 from Debian), x264, SVT-AV1, dav1d, libvmaf and ssimulacra2. They are built from unchanged sources, the exact commits are in the `Dockerfile`, their licences in `/usr/local/share/licenses`.
