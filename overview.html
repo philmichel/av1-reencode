@@ -57,7 +57,7 @@ const table = (head, rows) => el("table", "", el("thead", "", el("tr", "", ...he
 const CHAIN = [["Copy", "copy"], ["Check", "check"], ["Search", "search"], ["Encode", "encode", "mux"], ["Verify", "verify", "play", "compare"], ["Score", "score", "store"]], PHASE = ["prep", "prep", "prep", "enc", "test", "test"], at = r => CHAIN.findIndex(x => x.includes(r.step, 1)), phase = r => PHASE[at(r)] || "prep", calm = matchMedia("(prefers-reduced-motion: reduce)");
 const bar = (c, x, b) => { const i = el("i", c); i.style.width = 100 * x + "%"; return el("div", "", el("span", "", i), el("em", "", bytes(b))); };
 const fact = (t, v, sub) => el("div", "", el("h2", "", t), el("b", "", v), el("p", "", sub));
-let D = null, many = 15, known = null, shown = 0, drawn = "", listed = "", asked = 0; const cards = new Map();
+let D = null, many = 15, known = null, shown = 0, drawn = "", listed = "", asked = 0, picked = -1, back = null; const cards = new Map();
 
 function show() {
   const S = Object.fromEntries(D.states.map(s => [s.state, s])), of = (...n) => n.reduce((a, k) => S[k] ? { n: a.n + S[k].n, size: a.size + S[k].size } : a, { n: 0, size: 0 });
@@ -105,7 +105,7 @@ function now() {
 /* everything about one video */
 const get = p => fetch("api/" + p).then(r => r.ok ? r.json() : null).catch(() => null), WORD = { ready: "finished", skipped: "left alone", stopped: "stopped, started again later", lost: "lost, started again", failed: "failed", error: "error" };
 async function about(id, again) {
-  const mine = again ? asked : ++asked, r = await get("video?id=" + encodeURIComponent(id)), box = $("about"); if (mine !== asked) return;   // something else was clicked meanwhile
+  if (!again) back = document.activeElement?.dataset?.k; const mine = again ? asked : ++asked, r = await get("video?id=" + encodeURIComponent(id)), box = $("about"); if (mine !== asked) return;   // something else was clicked meanwhile
   if (!r && !again) { const b = el("button", "", "Close"); b.onclick = () => box.close(); box.className = box.dataset.id = ""; const t = el("h2", "", "Nothing is known about this video right now"); t.id = "title"; box.replaceChildren(el("header", "", t, b)); if (!box.open) box.showModal(); return; }
   if (!r || again && !(box.open && box.dataset.id === id)) return; const on = again && box.contains(document.activeElement) ? document.activeElement.textContent : null; box.dataset.id = id;
   const f = r.facts, at = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0"), old = f.old_bytes || r.size, day = t => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }), run = r.runs[0], done = f.new_bytes && !["queued", "working"].includes(r.state);
@@ -127,13 +127,14 @@ async function about(id, again) {
     r.runs.length > 0 && el("div", "wrap", el("h3", "", "Tries"), table([["Started", ""], ["On", ""], ["Took", "n"], ["Result", ""]], r.runs.map(x => [clock(x.started), x.node, x.ended ? span(x.ended - x.started) : "–", x.ended ? (WORD[x.outcome] || x.outcome || "–") + (x.reason ? ": " + x.reason : "") : "running"]))), r.v && go].filter(Boolean));
   if (!box.open) { box.showModal(); box.scrollTop = 0; } else { box.scrollTop = top; const k = [...box.querySelectorAll("button, a")].find(e => e.textContent === on); if (k) k.focus({ preventScroll: true }); }
 }
+$("about").onclose = () => { if (back) $("last").querySelector(`[data-k="${back}"]`)?.focus({ preventScroll: true }); };
 $("about").onclick = e => { if (e.target === $("about")) $("about").close(); };
 /* one square per video, in the order of the queue. Which one it is, the page asks when the pointer rests on it */
 const KIND = { r: ["--done", "finished"], s: ["--kept", "left alone"], f: ["--bad", "a problem"], w: ["--lit", "being worked on"], ".": ["--wait", "waiting"] };
 function map(fresh = []) {
   const box = $("map"), cv = box.querySelector("canvas"), W = box.clientWidth, n = D.map.length, dpr = devicePixelRatio || 1; if (!W || !n) { cv.hidden = true; return; } cv.hidden = false;
   let s = 3; for (let t = 18; t > 3; t--) if (Math.ceil(n / Math.floor(W / t)) * t <= 380) { s = t; break; }
-  const cols = Math.floor(W / s), rows = Math.ceil(n / cols), gap = s > 9 ? 2 : 1, is = [W, dpr, D.map].join(), tip = box.querySelector(".tip"), other = is !== drawn;
+  const cols = Math.floor(W / s), rows = Math.ceil(n / cols), gap = s > 9 ? 2 : 1, is = [W, dpr, D.scan, D.map].join(), tip = box.querySelector(".tip"), other = is !== drawn, was = document.activeElement === cv ? picked : -1;
   if (other) {
     drawn = is; if (cv.onpointerleave) cv.onpointerleave(); cv.width = cols * s * dpr; cv.height = rows * s * dpr; cv.style.width = cols * s + "px"; cv.style.height = rows * s + "px"; const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement); g.scale(dpr, dpr);
     for (const k in KIND) { g.fillStyle = css.getPropertyValue(KIND[k][0]); for (let i = D.map.indexOf(k); i >= 0; i = D.map.indexOf(k, i + 1)) g.fillRect(i % cols * s, Math.floor(i / cols) * s, s - gap, s - gap); }
@@ -144,14 +145,15 @@ function map(fresh = []) {
   if (!calm.matches) for (const r of fresh) if (r.place != null) { const e = spot(r, "flash"); e.onanimationend = () => e.remove(); box.append(e); }
   if (!other) return; let on = -1, it = null, timer = 0; const find = e => { const q = cv.getBoundingClientRect(), x = Math.floor((e.clientX - q.left) / s), i = Math.floor((e.clientY - q.top) / s) * cols + x; return x >= 0 && x < cols && i >= 0 && i < n ? i : -1; };
   const say = (a, b) => { tip.replaceChildren(el("b", "", a), b); tip.style.display = "block"; tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, on % cols * s + s / 2 - tip.offsetWidth / 2)) + "px"; tip.style.top = Math.floor(on / cols) * s - tip.offsetHeight - 6 + "px"; };
-  cv.onpointerleave = () => { on = -1; it = null; clearTimeout(timer); tip.style.display = "none"; cv.style.cursor = ""; };
+  cv.onpointerleave = () => { on = picked = -1; it = null; clearTimeout(timer); tip.style.display = "none"; cv.style.cursor = ""; };
   const ask = i => get("place?n=" + i + "&scan=" + (D.scan ?? ""));
-  const point = i => { if (i === on) return; cv.onpointerleave(); if (i < 0) return; on = i; cv.style.cursor = "pointer"; say(KIND[D.map[i]][1], "number " + num(i + 1) + " of " + num(n));
+  const point = i => { if (i === on) return; cv.onpointerleave(); if (i < 0) return; on = picked = i; cv.style.cursor = "pointer"; say(KIND[D.map[i]][1], "number " + num(i + 1) + " of " + num(n));
     timer = setTimeout(async () => { const r = await ask(i); if (!r || on !== i) return; it = r; const w = D.now_running.find(x => x.place === i);
       say(short(r.name), r.state === "working" ? "being worked on" + (w ? " by " + w.node : "") : r.state === "queued" ? "waiting, number " + num(i + 1) + " of " + num(n) : r.state === "skipped" ? "left alone, " + r.reason : /failed|error|attention/.test(r.state) ? r.state + ", " + r.reason : "finished" + (r.old_bytes ? ", −" + pct(1 - r.new_bytes / r.old_bytes) : "")); }, 120); };
   cv.onpointermove = cv.onpointerdown = e => point(find(e)); cv.onfocus = () => { if (cv.matches(":focus-visible")) point(D.map.search(/[wr]/) < 0 ? 0 : D.map.search(/[wr]/)); }; cv.onblur = cv.onpointerleave;
   const open = async i => { const mine = ++asked, r = i < 0 ? null : i === on && it || await ask(i); if (r && mine === asked) { cv.onpointerleave(); about(r.id); } };
   cv.onclick = e => open(find(e)); cv.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key]; if (d) { e.preventDefault(); point(Math.max(0, Math.min(n - 1, Math.max(0, on) + d))); } else if (e.key === "Enter" && on >= 0) open(on); };
+  if (was >= 0 && was < n) point(was);
 }
 
 /* one column per hour in the first three days, then one per day */
