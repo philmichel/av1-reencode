@@ -335,10 +335,10 @@ DIP = 28   # dB. Real encodes stay above 31, glitches are between 9 and 27
 def worst_frame(path, frames):
     """The lowest PSNR of any single frame, in brightness or in one of the two colours, and the number of that frame. Finds a flash of wrong brightness or colour that averages and SSIM-like scores miss."""
     with open(path) as g:
-        rows = [[min(60, float(l.split(f" psnr_{c}:")[1].split()[0])) for c in ("y", "u", "v")] for l in g]
+        rows = [[min(math.inf, float(l.split(f" psnr_{c}:")[1].split()[0])) for c in ("y", "u", "v")] for l in g]
     if len(rows) != frames:
         raise M.Failed("full comparison incomplete")
-    return min((min(x), n) for n, x in enumerate(rows))
+    q, n = min((min(x), n) for n, x in enumerate(rows)); return min(60, q), n
 
 
 def worst_second(f, w):
@@ -423,7 +423,7 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     need(len(os.listdir(f"{work}/r")) == len(os.listdir(f"{work}/d")) == len(pick), "could not read the frames to compare")
     one = M.together(lambda i: M.ssimu2(f"{work}/r/{i}.png", f"{work}/d/{i}.png"), range(1, len(pick) + 1))
     shutil.rmtree(f"{work}/r"); shutil.rmtree(f"{work}/d")
-    at = lambda k: round(float((pts[min(k, frames - 1)] - pts[0]) * tb), 2)   # seconds from the first picture on
+    at = lambda k: round(float((pts[min(k, frames - 1)] - pts[0]) * tb), 3)   # seconds from the first picture on
     one = iter(one); places = [[(at(k), next(one)) for k in x] for x in groups]; s = [sum(q for _, q in x) / len(x) for x in places]
     worst, worst_at = worst_second(f, max(1, round(float(t["fps"]) / 6)))   # every sixth frame has a value
     need(sum(f) / len(f) >= 80 and worst >= 45, f"a broken section: VMAF average {sum(f) / len(f):.0f}, worst second {worst:.0f}")
