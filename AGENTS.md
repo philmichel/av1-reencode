@@ -25,6 +25,7 @@ Agents: never write to a real library, never use `--replace` outside of tests an
 | `fleet.py` | `scan`, `work`, `publish`, `resume`, `requeue`, `status`. Queue in Postgres, staging folder, statistics |
 | `job.py` | `process()`: the steps for one file, from the skip checks to the staged result. `verify()`: every check of the finished file. `Rules`: the limits. Never touches the library |
 | `media.py` | commands for ffmpeg and ssimulacra2, `eligible()` and `scan()` decide which files are suitable |
+| `web.py`, `overview.html`, `page.html` | the pages: the overview, and comparing finished videos with their originals. Only reads files, writes only the table `verdicts` |
 | `swap.py` | the only code that changes the library. Called by the publisher |
 | `Dockerfile` | tools, test image, published image |
 | `.github/` | build, tests, publishing, linting, Renovate |
@@ -96,6 +97,7 @@ SSIMULACRA2 is known to be too generous in dark scenes. Material with many of th
 ## Traps
 
 - **SVT-AV1 can write 10-bit files that no decoder accepts** (upstream issue 3585, after 4.1.0). Seen with 4.3.1 at preset 6, not at preset 4. `verify()` decodes every finished file completely, that step must stay.
+- **A browser cannot keep two videos on the same frame.** The page for comparing gets both versions as one video, one above the other, and copies each picture before it draws from it. The number of the frame is in the picture itself, because the clock of a video element can be one frame off. Clips need a constant frame rate, otherwise the last frame has no length and players leave it out. Old formats (AVI, MPEG, WMV) do not jump to the exact frame, so there it starts 10 seconds earlier and picks the frame by its time.
 - **How good a picture gets depends on its place in the encoder's group of pictures**, by up to 8 points of SSIMULACRA2. A short encode only says the same as the whole one if it starts with a key frame of the whole one (every 5 seconds, `media.group()`) and goes on for 96 pictures after the last one that is compared (64 were not always enough). Then both are the same, bit for bit. That was measured once with SVT-AV1 4.3.1, by the hashes of the decoded pictures. `test_watch.py` only checks that the scores agree. For videos under 80 seconds and files with missing time stamps there is no second set, as nobody knows in advance which pictures it would be. The first set of scenes starts anywhere and is only a guess.
 - SVT-AV1 breaks single frames after a white flash at presets from 10 on. The media tests use preset 8 for speed, not a faster one.
 - 4K test encodes need 6 to 8 GB of memory each, so only one runs at a time. A whole worker should need up to 10 GB, that is an estimate.
@@ -134,6 +136,7 @@ A release gets a tag without a `v`, for example `gh release create 0.2.0 --gener
 | `AV1_REENCODE_FFMPEG`, `AV1_REENCODE_S2` | folder of ffmpeg and ffprobe with a slash at the end, path of ssimulacra2. Without them it takes what is installed |
 | `AV1_REENCODE_LP`, `AV1_REENCODE_PARALLEL` | level of parallelism of one encoder (not a number of threads), small steps at the same time. Both 4 |
 | `AV1_REENCODE_LEASE` | seconds without a sign of life until a file goes to somebody else, 900 |
+| `AV1_REENCODE_CACHE` | GB of clips and pictures the page for comparing keeps, 20 |
 | `AV1_REENCODE_VERSION` | set in the published image, `dev` everywhere else |
 | `AV1_REENCODE_PRESET`, `AV1_REENCODE_CRASH_AT`, `AV1_REENCODE_PG`, `AV1_REENCODE_PGDATA`, `AV1_REENCODE_OTHER`, `AV1_REENCODE_CLIPS` | only for tests |
 | `NODE_NAME`, `PG*` | name of the machine for the statistics, the database |
@@ -145,7 +148,7 @@ A release gets a tag without a `v`, for example `gh release create 0.2.0 --gener
 ```bash
 docker build --target test -t av1-reencode:test .
 T="docker run --rm -v $PWD:/app:ro av1-reencode:test"                      # with the mount no new build after an edit
-$T tests/run.sh swap                                                       # also queue or media, without a name all of them
+$T tests/run.sh swap                                                       # also queue, media or web, without a name all of them
 $T sh -c 'ONLY=crash python3 tests/test_fleet.py /tmp/q 0'                 # a single one
 ```
 
@@ -162,6 +165,7 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 | `swap.py` | `swap`, and all of it on NFS |
 | `fleet.py` | `queue`, and on NFS with server kills |
 | `job.py`, `media.py`, tools | `media` |
+| `web.py`, `overview.html`, `page.html` | `web`, and for the pages also `tests/browser.mjs` with a Chromium on the own computer |
 
 - A new safeguard gets a test that fails without it. Write the test first and see it fail. Afterwards take the safeguard out once more and see that a test notices.
 - `EVIL` in `test_fleet.py` is code that runs inside the tested process, to stop it at an exact point or to make a call fail.

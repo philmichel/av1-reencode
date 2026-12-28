@@ -5,7 +5,7 @@ FROM python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254f
 
 FROM base AS build
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-    build-essential cmake git libbz2-dev libhwy-dev libjpeg62-turbo-dev liblcms2-dev liblzma-dev libpng-dev meson nasm ninja-build pkg-config xxd zlib1g-dev > /dev/null
+    build-essential cmake git libbz2-dev libhwy-dev libjpeg62-turbo-dev liblcms2-dev liblzma-dev libpng-dev libx264-dev meson nasm ninja-build pkg-config xxd zlib1g-dev > /dev/null
 ENV PKG_CONFIG_PATH=/out/lib/pkgconfig
 
 FROM build AS svt-av1
@@ -31,16 +31,16 @@ COPY --from=vmaf /out /out
 ADD --checksum=74e4393595cf2b5857f0da925c4e0dd74ea306e5 https://github.com/FFmpeg/FFmpeg.git#n9.1 /src
 WORKDIR /src
 RUN ./configure --prefix=/out --disable-autodetect --disable-debug --disable-doc --disable-ffplay --disable-network \
-    --enable-bzlib --enable-iconv --enable-libdav1d --enable-libsvtav1 --enable-libvmaf --enable-lzma --enable-zlib \
+    --enable-bzlib --enable-iconv --enable-libdav1d --enable-libsvtav1 --enable-libvmaf --enable-libx264 --enable-gpl --enable-lzma --enable-zlib \
     || { tail -30 ffbuild/config.log; exit 1; }
 RUN make -j"$(nproc)" install > /dev/null && find /out/lib -mindepth 1 -maxdepth 1 ! -name '*.so*' -exec rm -r {} +
 
 FROM base AS tools
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libhwy1t64 libjpeg62-turbo liblcms2-2 libpng16-16t64 tini > /dev/null && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libhwy1t64 libjpeg62-turbo liblcms2-2 libpng16-16t64 libx264-164 tini > /dev/null && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /out/bin/ffmpeg /out/bin/ffprobe /usr/local/bin/
 COPY --from=ffmpeg /out/lib/ /usr/local/lib/
 COPY --from=ssimulacra2 /out/bin/ssimulacra2 /usr/local/bin/
-COPY --from=ffmpeg /src/LICENSE.md /src/COPYING.LGPLv2.1 /usr/local/share/licenses/ffmpeg/
+COPY --from=ffmpeg /src/LICENSE.md /src/COPYING.GPLv2 /usr/local/share/licenses/ffmpeg/
 COPY --from=svt-av1 /src/LICENSE*.md /src/PATENTS.md /usr/local/share/licenses/svt-av1/
 COPY --from=dav1d /src/COPYING /usr/local/share/licenses/dav1d/
 COPY --from=vmaf /src/LICENSE /usr/local/share/licenses/libvmaf/
@@ -57,7 +57,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends postgre
     && useradd -u 1000 tester
 # Debian's ffmpeg makes the clips, it has the old encoders
 ENV AV1_REENCODE_PG=/usr/lib/postgresql/19/bin AV1_REENCODE_CLIPS=/usr/bin/
-COPY *.py /app/
+COPY *.py *.html /app/
 COPY tests /app/tests
 USER 1000:1000
 CMD ["tests/run.sh"]
@@ -66,7 +66,7 @@ FROM tools AS runtime
 LABEL org.opencontainers.image.source=https://github.com/philmichel/av1-reencode
 LABEL org.opencontainers.image.description="Re-encodes a video library to AV1 and safely replaces the originals"
 COPY LICENSE /usr/local/share/licenses/av1-reencode/
-COPY *.py /app/
+COPY *.py *.html /app/
 ARG VERSION=dev
 ENV AV1_REENCODE_VERSION=$VERSION
 USER 1000:1000

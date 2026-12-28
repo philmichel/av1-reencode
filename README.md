@@ -55,6 +55,20 @@ Only `published` counts as saved space. Its key is the token of the try, so a re
 
 The tables carry the number of their layout. A newer program brings older tables up to date by itself, an older program refuses to work with newer tables.
 
+## Overview and comparing by eye
+
+```text
+python3 web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--port 8080]
+```
+
+In the image: `--entrypoint python3 IMAGE /app/web.py ...`
+
+The start page shows how far it is, what the workers are doing, how much space it saves, why files stay as they are, what failed, and the latest results. It updates itself.
+
+`/compare` shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
+
+Both versions are always on the same frame, because the page gets them as one video, one above the other, made on demand for the eight seconds around the place. It only reads the library and the staging folder. **It has no login**, so it needs something in front of it that asks for one.
+
 ## States
 
 queued, working, ready, publishing, then done, skipped (not suitable), failed (a check did not pass), error (three technical problems) or attention (somebody has to look).
@@ -124,8 +138,10 @@ tests/nfs/run.sh                     # the same on NFS, with the server killed w
 tests/test_fleet.py DIR [SECONDS]    # queue, workers and publisher with a real Postgres, everything killed at random. ONLY=REGEX runs a part
 tests/test_watch.py DIR              # progress and step times of one real encode
 tests/test_media.py DIR              # good, odd and sabotaged clips through the whole program
+tests/test_web.py DIR                # the page for comparing: the right frame everywhere, and what its server answers
+tests/browser.mjs CHROMIUM URL DIR   # the same page in a real browser
 ```
 
 ## Licence
 
-MIT. The image also contains ffmpeg (LGPL 2.1 or later, built without GPL parts), SVT-AV1, dav1d, libvmaf and ssimulacra2. They are built from unchanged sources, the exact commits are in the `Dockerfile`, their licences in `/usr/local/share/licenses`.
+MIT. The image also contains ffmpeg (GPL 2 or later, because it is built with x264 from Debian), x264, SVT-AV1, dav1d, libvmaf and ssimulacra2. They are built from unchanged sources, the exact commits are in the `Dockerfile`, their licences in `/usr/local/share/licenses`.

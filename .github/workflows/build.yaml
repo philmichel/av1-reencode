@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths: &paths
       - '*.py'
+      - '*.html'
       - tests/**
       - Dockerfile
       - .dockerignore
@@ -76,6 +77,8 @@ jobs:
           - name: whole videos
             options: -e ONLY -e PARALLEL=4
             command: tests/run.sh media
+          - name: page for comparing
+            command: tests/run.sh web
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
