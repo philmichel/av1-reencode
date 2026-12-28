@@ -600,7 +600,7 @@ class Publisher:
             return self.F.forget(i, t)
         path, final = self.paths(i, r); d = os.path.dirname(path)
         self.db(lambda c: c.execute("INSERT INTO files (id, size, mtime_ns, token) VALUES (%s, %s, 0, %s) ON CONFLICT DO NOTHING", (i, r["old_bytes"], t)))
-        row = self.rows("id = %s", i)[0]; f = dict(row, token=t); mine = row["token"] in (t, None)
+        row = self.rows("id = %s", i)[0]; f = dict(row, token=t); mine = row["token"] == t or row["token"] is None and fit(r)
         n, video, b = r.get("placed", 0) + 1, self.F.video(i, t), self.F.staged(i, t); renamed = False
         while True:
             old = new = False

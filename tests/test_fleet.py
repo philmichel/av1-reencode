@@ -142,6 +142,8 @@ def new_rules(n):
     check(n + ": only those that do not fit any more", F.go(*two) == 0 and F.out.startswith("1 ") and states() == ["queued", "ready", "ready"], (F.out, F.err, states())); check(n + ": nothing is deleted", F.staged() == before, F.staged())
     c = F.go("publish", "--replace", "--once"); left = F.staged(); check(n + ": the publisher tidies up and does not use it", c == 0 and F.state(A)[0] == "queued" and not F.replaced(A) and F.replaced(B) and not any(q.startswith(old) for q in left), (c, F.err, F.state(A), left))
     F.go("work", "--once"); c = F.go("publish", "--replace", "--once"); check(n + ": made again and replaced", c == 0 and F.state(A)[0] == "done" and F.replaced(A), (c, F.err, F.state(A)))
+    F = Farm("redomark", {A: "GOOD"}); F.go("work", "--once"); made_by(old, 1); open(next(f"{F.st}/files/{q[:-5]}.swap" for q in F.staged() if q.endswith(".json")), "w").close(); F.go(*two); c = F.go("publish", "--replace", "--once")   # an old database came back in the middle of a swap
+    check(n + ": back in the queue with an open swap", c == 0 and F.state(A)[0] == "queued" and not F.replaced(A) and not F.staged(), (c, F.err, F.state(A), F.staged()))
     F = Farm("redorace", {A: "GOOD"}); F.go("work", "--once"); made_by(old, 1); c = F.go("publish", "--replace", "--once", EVIL="real = fleet.Publisher.place\ndef place(self, f):\n self.db(lambda c: fleet.move(c, f['id'], 'queued', 'again', tries=0, token=None)); return real(self, f)\nfleet.Publisher.place = place")
     check(n + ": back in the queue just before the publisher starts", c == 0 and F.state(A)[0] == "queued" and not F.replaced(A), (c, F.err, F.state(A)))
 
