@@ -515,19 +515,23 @@ class Publisher:
     def holds(self, path, sha):
         return again(self.content, path)[0] == sha
 
-    def end(self, f, state, reason=None, wait=None, **cols):
-        """For a video that never went near the library, or whose outcome is certain."""
+    def end(self, f, state, reason=None, wait=None, was=(), **cols):
+        """For a video that never went near the library, or whose outcome is certain. was: only while the row still has this token, else somebody decided about the video meanwhile and the staged copy goes."""
         if state == "queued":
             cols["token"] = None
             if f["tries"] >= TRIES:
                 state = "error"
         def write(c):
+            if was != () and c.execute("SELECT token FROM files WHERE id = %s FOR UPDATE", (f["id"],)).fetchone()["token"] != was:
+                return False
             if state == "done":
                 add(c, cols["result"])
             if cols.get("result"):   # still open when an old database came back
                 finish(c, f["token"], "ready", None, plain(cols["result"]))
-            move(c, f["id"], state, reason, wait, **cols)
-        self.db(write); swap._step("fleet-ended"); say(f["id"], f"{state} {reason or ''}")
+            return move(c, f["id"], state, reason, wait, **cols)
+        if not self.db(write):
+            return self.F.forget(f["id"], f["token"])
+        swap._step("fleet-ended"); say(f["id"], f"{state} {reason or ''}")
         if state not in HELD:
             self.F.forget(f["id"], f["token"])
 
@@ -562,7 +566,9 @@ class Publisher:
 
     def place(self, f):
         i, t = f["id"], f["token"]; path = self.F.path(i)
-        self.db(lambda c: move(c, i, "publishing")); swap._step("fleet-publishing")
+        if not self.db(lambda c: c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s AND state = 'ready' FOR UPDATE", (i, t)).fetchone() and move(c, i, "publishing")):
+            return   # somebody put it back into the queue meanwhile
+        swap._step("fleet-publishing")
         try:
             now, other = again(self.look, f)
         except OSError as e:
@@ -598,7 +604,7 @@ class Publisher:
             return self.F.forget(i, t)
         path, final = self.paths(i, r); d = os.path.dirname(path)
         self.db(lambda c: c.execute("INSERT INTO files (id, size, mtime_ns, token) VALUES (%s, %s, 0, %s) ON CONFLICT DO NOTHING", (i, r["old_bytes"], t)))
-        row = self.rows("id = %s", i)[0]; f = dict(row, token=t); mine = row["token"] in (t, None)
+        row = self.rows("id = %s", i)[0]; f = dict(row, token=t); mine = row["token"] == t or row["token"] is None and fit(r)
         n, video, b = r.get("placed", 0) + 1, self.F.video(i, t), self.F.staged(i, t); renamed = False
         while True:
             old = new = False
@@ -625,9 +631,10 @@ class Publisher:
             except (FileNotFoundError, NotADirectoryError):
                 pass   # somebody was done with it before the video got its new name, so everything is different now
         if not mine or n >= TRIES:
-            return self.end(f, "failed", note or "could not be swapped") if mine else self.F.forget(i, t)
-        self.end(f, "ready", note or "interrupted", self.x.pause * 20 if note else 0, token=t, result=r)
-        os.unlink(b + ".swap")
+            return self.end(f, "failed", note or "could not be swapped", was=row["token"]) if mine else self.F.forget(i, t)
+        self.end(f, "ready", note or "interrupted", self.x.pause * 20 if note else 0, was=row["token"], token=t, result=r)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(b + ".swap")
 
     def tidy(self):
         """Videos without a mark never went near the library. Those the database forgot are used if they still fit, the rest goes."""
@@ -637,7 +644,7 @@ class Publisher:
             q = self.rows("id = %s", i); r = self.F.note(i, t)
             if q and q[0]["token"] == t and q[0]["state"] in ("working", *HELD) or not q and r:   # still in use, or the database is older than the video
                 continue
-            if r and q[0]["state"] == "queued" and self.holds(self.F.path(i), r["sha_old"]):
+            if r and fit(r) and q[0]["state"] == "queued" and self.holds(self.F.path(i), r["sha_old"]):
                 self.db(lambda c: move(c, i, "ready", "found in the staging folder", token=t, result=r) if c.execute("SELECT 1 FROM files WHERE id = %s AND state = 'queued' FOR UPDATE", (i,)).fetchone() else None); continue
             self.F.forget(i, t)
 
@@ -738,10 +745,13 @@ def status(x):
 
 
 def requeue(x):
-    if x.state not in ("skipped", "failed", "error"):
-        print("only skipped, failed or error", file=sys.stderr); return 2
+    if x.state not in ("skipped", "failed", "error") and not (x.state == "ready" and x.old_rules):
+        print("only skipped, failed or error, or ready with --old-rules", file=sys.stderr); return 2
     def q(c):
-        R = c.execute("SELECT id FROM files WHERE state = %s AND reason LIKE %s AND (NOT %s OR rules IS DISTINCT FROM %s) FOR UPDATE", (x.state, x.reason, x.old_rules, job.RULES)).fetchall()
+        if x.state == "ready":   # only what the publisher would not take any more. The staged copies stay until it tidies up
+            R = c.execute("SELECT id FROM files WHERE state = 'ready' AND coalesce(reason, '') LIKE %s AND (result->>'rules')::int < %s FOR UPDATE", (x.reason, job.RULES_FROM)).fetchall()
+        else:
+            R = c.execute("SELECT id FROM files WHERE state = %s AND reason LIKE %s AND (NOT %s OR rules IS DISTINCT FROM %s) FOR UPDATE", (x.state, x.reason, x.old_rules, job.RULES)).fetchall()
         for r in R:
             move(c, r["id"], "queued", "again", tries=0, token=None)
         return len(R)

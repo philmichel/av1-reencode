@@ -21,7 +21,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
     if b[:4] == b"BOOM": raise RuntimeError(f"{path}: disk trouble")
     n = new_of(b); o = f"{work}/{os.getpid()}"; open(o, "wb").write(n); sha = hashlib.sha256(n).hexdigest(); job.store(o, keep, sha, log); os.unlink(o)
     weak = b[:4] == b"WEAK"
-    return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 70.0, score_low=10.0 if weak else 65.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mp4"))
+    return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 75.0, score_low=10.0 if weak else 70.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mp4"))
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
@@ -134,6 +134,22 @@ def files_that_are_still_arriving(n):
 @case
 def new_rules(n):
     F = Farm("rules", {"a/1.mp4": "SKIP", "a/2.mp4": "SKIP"}); F.go("work", "--once"); F.go("requeue", "skipped", "--old-rules"); check(n + ": nothing to do", F.out.startswith("0"), F.out + F.err); F.sql("UPDATE files SET rules = 0 WHERE id = '" + fleet.short("a/1.mp4") + "'"); F.go("requeue", "skipped", "--old-rules"); check(n, F.out.startswith("1 ") and F.state("a/1.mp4")[0] == "queued" and F.state("a/2.mp4")[0] == "skipped", F.out)
+    A, B, N = "a/1.mp4", "a/2.mp4", "a/3.mp4"; F = Farm("redo", dict.fromkeys((A, B, N), "GOOD")); F.go("work", "--once"); two = ["requeue", "ready", "--old-rules"]; before = F.staged(); old, other, newer = (fleet.short(k) for k in (A, B, N))
+    def made_by(i, rules):   # as if other rules had made it
+        F.sql(f"UPDATE files SET result = jsonb_set(result, '{{rules}}', '{rules}') WHERE id = '{i}'"); p = next(f"{F.st}/files/{q}" for q in F.staged() if q.startswith(i) and q.endswith(".json")); r = json.load(open(p)); open(p, "w").write(json.dumps(dict(r, rules=rules)))
+    made_by(old, 1); made_by(newer, 99); states = lambda: [F.state(k)[0] for k in (A, B, N)]
+    check(n + ": finished ones only with --old-rules", F.go("requeue", "ready") == 2 and states() == ["ready"] * 3, F.err)
+    check(n + ": only those that do not fit any more", F.go(*two) == 0 and F.out.startswith("1 ") and states() == ["queued", "ready", "ready"], (F.out, F.err, states())); check(n + ": nothing is deleted", F.staged() == before, F.staged())
+    c = F.go("publish", "--replace", "--once"); left = F.staged(); check(n + ": the publisher tidies up and does not use it", c == 0 and F.state(A)[0] == "queued" and not F.replaced(A) and F.replaced(B) and not any(q.startswith(old) for q in left), (c, F.err, F.state(A), left))
+    F.go("work", "--once"); c = F.go("publish", "--replace", "--once"); check(n + ": made again and replaced", c == 0 and F.state(A)[0] == "done" and F.replaced(A), (c, F.err, F.state(A)))
+    F = Farm("redomark", {A: "GOOD"}); F.go("work", "--once"); made_by(old, 1); open(next(f"{F.st}/files/{q[:-5]}.swap" for q in F.staged() if q.endswith(".json")), "w").close(); F.go(*two); c = F.go("publish", "--replace", "--once")   # an old database came back in the middle of a swap
+    check(n + ": back in the queue with an open swap", c == 0 and F.state(A)[0] == "queued" and not F.replaced(A) and not F.staged(), (c, F.err, F.state(A), F.staged()))
+    for state, token in (("queued", None), ("working", "other")):   # and somebody decides about the video while the publisher sorts the swap out
+        F = Farm("redolate" + state, {A: "GOOD"}); F.go("work", "--once"); open(next(f"{F.st}/files/{q[:-5]}.swap" for q in F.staged() if q.endswith(".json")), "w").close()
+        c = F.go("publish", "--replace", "--once", EVIL=f"real = fleet.save\ndef save(*a):\n real(*a); fleet.DB()(lambda c: fleet.move(c, '{old}', '{state}', 'meanwhile', token={token!r}))\nfleet.save = save")
+        check(n + f": {state} while the publisher sorts out an open swap", c == 0 and F.state(A)[0] == state and not F.replaced(A) and not F.staged(), (c, F.err, F.state(A), F.staged()))
+    F = Farm("redorace", {A: "GOOD"}); F.go("work", "--once"); made_by(old, 1); c = F.go("publish", "--replace", "--once", EVIL="real = fleet.Publisher.place\ndef place(self, f):\n self.db(lambda c: fleet.move(c, f['id'], 'queued', 'again', tries=0, token=None)); return real(self, f)\nfleet.Publisher.place = place")
+    check(n + ": back in the queue just before the publisher starts", c == 0 and F.state(A)[0] == "queued" and not F.replaced(A), (c, F.err, F.state(A)))
 
 @case
 def two_scans(n):

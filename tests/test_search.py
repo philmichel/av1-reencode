@@ -4,30 +4,30 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import job, media as M
 random.seed(1); R = job.Rules(); bad = rounds = most = given_up = lost = 0; N = 20000
 for _ in range(N):
-    top, slope, bend, spread, q0, q = random.uniform(55, 95), random.uniform(.3, 2.5), random.uniform(0, .04), random.uniform(0, 9), random.uniform(.2, 1.6), random.uniform(.05, .11); jit = {c: random.gauss(0, .15) for c in range(60)}
+    top, slope, bend, spread, q0, q = random.uniform(62, 98), random.uniform(.3, 2.5), random.uniform(0, .04), random.uniform(0, 9), random.uniform(.2, 1.6), random.uniform(.05, .11); jit = {c: random.gauss(0, .15) for c in range(60)}
     def trial(c):
         n[0] += 1; a = top - slope * (c - 18) - bend * (c - 18) ** 2 + jit[c]
         return dict(avg=a, low=a - spread, ratio=q0 * 2.718 ** (-q * (c - 18)))
-    n = [0]; good = [c for c in range(18, 37) if (r := trial(c))["avg"] >= 65 and r["low"] >= 60 and r["ratio"] <= .7]; n[0] = 0
+    n = [0]; good = [c for c in range(R.crf_min, R.crf_max + 1) if (r := trial(c))["avg"] >= R.score and r["low"] >= R.score_min and r["ratio"] <= .7]; n[0] = 0
     try: c, r = job.find_crf(trial, R)
     except M.Skip: c = None
     rounds += n[0]; most = max(most, n[0])
-    if c is None: given_up += bool(good) and max(good) > 18 and trial(max(good))["avg"] > 65.7; continue
+    if c is None: given_up += bool(good) and max(good) > 18 and trial(max(good))["avg"] > R.score + .7; continue
     if c not in good: bad += 1
     elif max(good) - c > 0: lost += trial(c)["ratio"] / trial(max(good))["ratio"] - 1
 # the scenes of the final check get their say before the whole video is encoded
 whole = smaller = wrong = 0
 for _ in range(N):
-    top, slope, spread, q0, q, harder = random.uniform(66, 90), random.uniform(.5, 1.6), random.uniform(0, 6), random.uniform(.1, .5), random.uniform(.05, .11), random.gauss(1, 2); tried = []
+    top, slope, spread, q0, q, harder = random.uniform(73, 97), random.uniform(.5, 1.6), random.uniform(0, 6), random.uniform(.1, .5), random.uniform(.05, .11), random.gauss(1, 2); tried = []
     def one(c): a = top - slope * (c - 18); return dict(avg=a, low=a - spread, ratio=q0 * 2.718 ** (-q * (c - 18)))
     def two(c): tried.append(c); a = one(c)["avg"] - harder; return dict(avg=a, low=a - spread, ratio=1.2 * q0 * 2.718 ** (-q * (c - 18)))
-    fits = lambda c: all(r["avg"] >= 65 and r["low"] >= 60 for r in (one(c), two(c)))
+    fits = lambda c: all(r["avg"] >= R.score and r["low"] >= R.score_min for r in (one(c), two(c)))
     try: c, r = job.find_both(one, two, R)
     except M.Skip: continue
     assert c in tried, "the scenes of the final check were not tried"
     assert abs(r["ratio"] - (one(c)["ratio"] + two(c)["ratio"]) / 2) < 1e-9, "the size is not that of both sets"
     assert job.find_both(one, [], R) == job.find_crf(one, R)
-    whole += 1; wrong += not fits(c); smaller += c < 36 and fits(c + 1)
+    whole += 1; wrong += not fits(c); smaller += c < R.crf_max and fits(c + 1)
 print(f"both sets of scenes: {whole} videos, {wrong} would score too low in the end, {smaller / whole:.1%} could be a little smaller"); assert whole > N / 2 and not wrong and smaller < whole * .3
 # names stay out of the log, however a tool or Python writes them
 for name in ("plain name", "Umläut {n} 100%", "na\udcefve \udce4", "it's \"q\"", "tab\there"):
