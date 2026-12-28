@@ -16,7 +16,7 @@ fleet.py status
 job.py FILE --work /local/scratch [--keep RESULT]                               # try a single file, never replaces anything
 ```
 
-The image `ghcr.io/philmichel/av1-reencode` contains everything, its command is `fleet.py`. For `job.py` use `--entrypoint python3 IMAGE job.py ...`.
+The image `ghcr.io/philmichel/av1-reencode` contains everything, its command is `fleet.py`. Every [release](https://github.com/philmichel/av1-reencode/releases) has its version as a tag. For `job.py` use `--entrypoint python3 IMAGE job.py ...`.
 
 The queue is in Postgres (`PG*` variables). `--work` needs three times the size of the file on a local disk. One worker needs up to 10 GB of memory.
 
