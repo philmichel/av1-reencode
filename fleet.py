@@ -93,15 +93,15 @@ class DB:
                 time.sleep(min(5, self.patience / 10))
 
 
-def setup(c, farm, new=False):
-    """Queue and staging folder belong together. Only a scan may fill an empty database."""
+def setup(c, farm, new=False, change=True):
+    """Queue and staging folder belong together. Only a scan may fill an empty database. change: whether older tables may be brought up to date."""
     c.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK + 1,)); r = c.execute("SELECT to_regclass('files') IS NOT NULL AS old, to_regclass('layout') IS NOT NULL AS known").fetchone()
     n = (c.execute("SELECT n FROM layout").fetchone() or dict(n=0))["n"] if r["known"] else 0 if r["old"] else None
     if n is None:
         c.execute(SCHEMA); c.execute("INSERT INTO layout VALUES (1)"); n = 1
     if not 1 <= n <= LAYOUT:
         raise RuntimeError(f"the tables have layout {n}, this program needs {LAYOUT}")
-    for k in range(n + 1, LAYOUT + 1):
+    for k in range(n + 1, LAYOUT + 1 if change else 0):
         c.execute(STEPS[k]); c.execute("UPDATE layout SET n = %s", (k,))
     r = c.execute("SELECT id FROM farm").fetchone()
     if r is None and new:
@@ -645,7 +645,7 @@ class Publisher:
         return self.db(lambda c: c.execute(f"SELECT * FROM files WHERE {where}", a).fetchall())
 
     def run(self):
-        x, F = self.x, self.F; farm = F.farm(); self.db(lambda c: setup(c, farm))
+        x, F = self.x, self.F; farm = F.farm(); self.db(lambda c: setup(c, farm, change=x.replace))
         if not x.replace:
             R = self.rows("state = 'ready' ORDER BY changed"); bad = 0; open_ = sum(F.marked(*q) for q in F.all())
             for f in R:
