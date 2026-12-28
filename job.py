@@ -1,5 +1,5 @@
 """One file from start to finish: copy, choose CRF, encode, mux, verify. Never changes the original."""
-import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, math, os, re, shutil, struct, subprocess, sys, tempfile, threading, time
+import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, math, os, re, secrets, shutil, struct, subprocess, sys, tempfile, threading, time
 from fractions import Fraction
 import media as M, swap
 
@@ -61,21 +61,48 @@ def copy_hashed(src, dst):
     return h.hexdigest()
 
 
-def store(out, to, sha):
-    """Copy a result to other storage. It gets its name only when it is complete and was read back."""
-    part = to + ".part"
-    with open(out, "rb") as f, open(part, "xb") as g:   # from here on the part is ours
+PAUSE, PATIENCE = 30, 24 * 3600
+AWAY = (*swap.BROKEN, errno.ESTALE)
+
+
+def patient(step, log):
+    """A step on other storage, repeated while that is away, for example because a NAS starts and its datasets are still locked. Hours of work wait for it. An error does not say whether the step happened anyway, so it must stand a repetition."""
+    end, said = time.time() + PATIENCE, None
+    while True:
         try:
+            return step()
+        except OSError as e:
+            if e.errno not in AWAY or time.time() > end:
+                raise
+            if (why := swap._why(e)) != said:
+                log(f"waiting for the storage, {why}"); said = why
+        time.sleep(PAUSE)
+
+
+def store(out, to, sha, log=print):
+    """Copy a result to other storage. It gets its name only when it is complete and was read back."""
+    part = f"{to}.{secrets.token_hex(4)}.part"
+
+    def drop():
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+
+    def step():
+        drop()
+        with contextlib.suppress(FileNotFoundError):   # the last try may have got further than its error said
+            if swap.sha256(to, drop_cache=True) == sha:
+                return swap._sync_dir(os.path.dirname(os.path.abspath(to)))
+        with open(out, "rb") as f, open(part, "xb") as g:
             shutil.copyfileobj(f, g, 8 << 20); g.flush(); os.fsync(g.fileno())
-        except BaseException:
-            os.unlink(part); raise
-    try:
         if swap.sha256(part, drop_cache=True) != sha:
             raise RuntimeError("the stored copy differs, check storage and network")
-        os.link(part, to)
-    finally:
-        os.unlink(part)
-    swap._sync_dir(os.path.dirname(os.path.abspath(to)))
+        os.link(part, to); drop(); swap._sync_dir(os.path.dirname(os.path.abspath(to)))
+    try:
+        patient(step, log)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            drop()
+        raise
 
 
 def scenes(dur):
@@ -477,7 +504,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
             raise RuntimeError("a local file changed by itself, check this machine's disk and memory")
         r.update(crf=crf, attempts=attempt + 1, frames=len(pts), lost=lost, old_bytes=s.st_size, new_bytes=os.path.getsize(out), sha_old=sha, sha_new=new, seconds=round(time.time() - t0), final=final)
         if keep:
-            watch.step("store"); store(out, keep, new)
+            watch.step("store"); store(out, keep, new, log)
         return r
     finally:
         watch.step(None); shutil.rmtree(work); os.unlink(work + ".lock"); os.close(alive)
