@@ -58,7 +58,7 @@ The tables carry the number of their layout. A newer program brings older tables
 ## Overview and comparing by eye
 
 ```text
-python3 web.py --library DIR --staging DIR --cache DIR [--port 8080]
+python3 web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--port 8080]
 ```
 
 In the image: `--entrypoint python3 IMAGE /app/web.py ...`
