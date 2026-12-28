@@ -18,8 +18,15 @@ look_ = [x["share"] for x in seen if x["step"] == "check" and x["share"] is not 
 enc = [x["share"] for x in seen if x["step"] == "encode"]; first = [x["since"] for x in seen if x["step"] == "encode"][:1]; one = [x["share"] for x in seen if x["step"] == "encode" and x["since"] == first[0]]
 check("share between 0 and 1", all(0 <= x <= 1 for x in enc), enc); check("share grows", one == sorted(one) and one[-1] > one[0], one)
 check("times add up", abs(sum(w.times.values()) - r["seconds"]) < 3 and set(w.times) == {"copy", "check", "search", "encode", "verify", "play", "compare", "score"}, (w.times, r["seconds"]))
-f = w.facts; check("facts", (f["type"], f["codec"], f["width"], f["height"], f["fps"], f["sound"], f["svt"], f["ffmpeg"], f["rules"]) == ("mp4", "h264", 640, 360, 25.0, ["aac"], M.versions()["svt"], M.versions()["ffmpeg"], job.RULES) and abs(f["duration"] - 100) < .2, f)
+f = w.facts; q = f["tried"]; check("every compression that was tried", [x["scenes"] for x in q][0] == "first" and q[-1]["scenes"] == "all" and "final" in [x["scenes"] for x in q] and (q[-1]["crf"], q[-1]["score"], q[-1]["low"]) == (r["crf"], r["score"], r["score_low"]) and all(0 < x["size"] < 2 and 0 < x["low"] <= x["score"] < 100 for x in q) and len(q) == sum("average" in x for x in said), (q, said))
+check("what is gone with the original, and what it cost", f["pix"] == "yuv420p" and 0 < f["video_bytes"] < f["old_bytes"] and f["cpu"] > 10 and (f["version"], f["lp"], f["parallel"]) == (M.VERSION, M.LP, M.PARALLEL), f)
+check("facts", (f["type"], f["codec"], f["width"], f["height"], f["fps"], f["sound"], f["svt"], f["ffmpeg"], f["rules"]) == ("mp4", "h264", 640, 360, 25.0, ["aac"], M.versions()["svt"], M.versions()["ffmpeg"], job.RULES) and abs(f["duration"] - 100) < .2, f)
 two = [re.search(r"average ([\d.]+), worst ([\d.]+)", [m for m in said if x in m][-1]).groups() for x in (f"crf {r['crf']}, final scenes:", "final: ")]; check("the search knows the final score", two[0] == two[1] and r["attempts"] == 1, said)
+def small(*a): raise M.Failed("saves only 27%")
+job.verify, job.search, w3 = small, lambda *a: (40, None), job.Watch()   # a finished video that is not worth it
+try: job.process(video, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w3)
+except M.Failed: pass
+q = w3.facts.get("tried", []); check("size of a video that was not good enough", len(q) == 1 and (q[0]["crf"], q[0]["score"], q[0]["scenes"]) == (40, None, "all") and 0 < q[0]["size"] < 1, q)
 check("over at the end", w.now()["step"] is None and not os.listdir(W + "/w")); w2 = job.Watch()
 try: job.process(__file__, W + "/w", job.Rules(min_size=0), lambda m: None, watch=w2)
 except (M.Skip, M.Failed): pass

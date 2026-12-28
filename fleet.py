@@ -103,12 +103,12 @@ def setup(c, farm, new=False):
 
 def alive(c, me, kind, doing, **info):
     c.execute("""INSERT INTO programs (name, node, kind, seen, doing, info) VALUES (%s, %s, %s, now(), %s, %s)
-        ON CONFLICT (name) DO UPDATE SET seen = now(), doing = excluded.doing, info = excluded.info""", (me, NODE, kind, doing, Jsonb(info)))
+        ON CONFLICT (name) DO UPDATE SET seen = now(), doing = excluded.doing, info = excluded.info""", (me, NODE, kind, doing, Jsonb(dict(info, version=M.VERSION))))
 
 
 def finish(c, token, outcome, reason=None, facts=None):
-    """The end of one try. Only the first one counts."""
-    c.execute("UPDATE runs SET ended = now(), outcome = %s, reason = %s, facts = %s, step = NULL, since = NULL, share = NULL, detail = NULL WHERE token = %s AND ended IS NULL", (outcome, reason, facts and Jsonb(facts), token))
+    """The end of one try. Only the first one counts. Of a worker that cannot tell any more, the last sign of life has to do."""
+    c.execute("UPDATE runs SET ended = now(), outcome = %s, reason = %s, facts = coalesce(%s, coalesce(facts, '{}') || jsonb_strip_nulls(jsonb_build_object('share', share, 'detail', detail))), step = NULL, since = NULL, share = NULL, detail = NULL WHERE token = %s AND ended IS NULL", (outcome, reason, facts and Jsonb(facts), token))
 
 
 def plain(r):
@@ -147,7 +147,7 @@ def claim(c, token, worker, max_staged):
 
 def renew(c, token, now):
     mine = c.execute("UPDATE files SET lease = now() + %s * interval '1 second' WHERE token = %s AND state = 'working'", (LEASE, token)).rowcount == 1
-    c.execute("UPDATE runs SET step = %(step)s, since = to_timestamp(%(since)s), share = %(share)s, detail = %(detail)s, seen = now() WHERE token = %(token)s AND ended IS NULL", dict(now, token=token))
+    c.execute("UPDATE runs SET step = %(step)s, since = to_timestamp(%(since)s), share = %(share)s, detail = %(detail)s, facts = %(facts)s, seen = now() WHERE token = %(token)s AND ended IS NULL", dict(now, token=token))
     return mine
 
 
@@ -402,7 +402,7 @@ def work(x):
         q = DB(6 * 3600)
         while not over.wait(min(10, LEASE / 10)):
             def tell(c):
-                alive(c, me, "worker", "working"); return renew(c, token, watch.now())
+                alive(c, me, "worker", "working"); return renew(c, token, dict(watch.now(), facts=Jsonb(dict(watch.facts, times=dict(watch.times), last=watch.last))))
             if not q(tell) and not over.is_set():
                 say(now.get("id"), "somebody else has this file now"); leave(3)
         if q.c:
@@ -436,7 +436,7 @@ def work(x):
         except Exception as e:   # this machine or the storage, not the video
             state, reason, machine, wait = "error" if f["tries"] >= TRIES else "queued", swap._why(e), True, 3600 * f["tries"] * x.pause / 30
         reason = reason and (job.scrub(reason, path) if path else reason); swap._step("fleet-staged")
-        facts = result or dict(watch.facts, times=watch.times, node=NODE); mine = db(lambda c: report(c, ident, token, state, reason, result, facts, wait, **more)); over.set(); swap._step("fleet-reported")
+        facts = result or dict(watch.facts, times=watch.times, node=NODE, last=watch.last); mine = db(lambda c: report(c, ident, token, state, reason, result, facts, wait, **more)); over.set(); swap._step("fleet-reported")
         say(ident, f"{state} {reason or ''}" if mine else "somebody else has this file now")
         if mine and state != "ready":   # what nobody waits for is sorted out by the publisher
             F.forget(ident, token)

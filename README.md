@@ -44,11 +44,11 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 
 | Table | One line for |
 | --- | --- |
-| `runs` | every try of a worker: node, start, end, outcome, current step with its progress, facts about the original, time per step, versions of the tools, scores |
+| `runs` | every try of a worker: node, start, end, outcome, current step with its progress, facts about the original, every compression that was tried with its scores and size, time per step, CPU time, versions of the program and the tools, settings for parallel work. Also of a worker that was killed: the last step it reported |
 | `published` | every replaced file: when, old and new size, the same facts |
 | `scans` | every scan: files and bytes, new, changed, renamed, gone, waiting |
 | `history` | every change of state |
-| `programs` | every worker and publisher: last sign of life, what it is doing, free space |
+| `programs` | every worker and publisher: version, last sign of life, what it is doing, free space |
 
 Only `published` counts as saved space. Its key is the token of the try, so a repeated step, a crash or a rescan cannot count a file twice. The same lines are in `published.jsonl` in the staging folder, and the publisher fills the table from there after the database was lost. It is the sum of everything that was ever done: a file that somebody brought back and that was replaced again is in there twice. What is saved right now follows from the files in state `done`.
 
