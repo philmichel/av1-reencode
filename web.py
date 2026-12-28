@@ -215,8 +215,10 @@ class Site:
                         workers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes'"))],
                         waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],
                         saved_bytes_total=[("", one("SELECT coalesce(sum(old_bytes - new_bytes), 0)::bigint AS x FROM published"))], last_scan_timestamp_seconds=[("", one("SELECT coalesce(extract(epoch FROM max(at)), 0)::bigint AS x FROM scans"))])
-        # listing the folder fails when the storage does, then there are no numbers at all instead of wrong ones
-        r = dict(self.db(q), stopped=[("", int(os.path.basename(self.F.stop) in os.listdir(self.F.root)))], staging_free_bytes=[("", shutil.disk_usage(self.F.root).free)])
+        inside = os.listdir(self.F.root)
+        if "farm.json" not in inside:   # an empty folder is left when it is not mounted. Better no numbers than wrong ones
+            raise Missing("the staging folder is not there")
+        r = dict(self.db(q), stopped=[("", int(os.path.basename(self.F.stop) in inside))], staging_free_bytes=[("", shutil.disk_usage(self.F.root).free)])
         return "".join(f"# TYPE av1_reencode_{k} {'counter' if k.endswith('_total') else 'gauge'}\n" + "".join(f"av1_reencode_{k}{label} {n}\n" for label, n in v) for k, v in r.items())
 
     @staticmethod
