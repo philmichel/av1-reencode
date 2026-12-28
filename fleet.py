@@ -108,7 +108,7 @@ def alive(c, me, kind, doing, **info):
 
 def finish(c, token, outcome, reason=None, facts=None):
     """The end of one try. Only the first one counts. Of a worker that cannot tell any more, the last sign of life has to do."""
-    c.execute("UPDATE runs SET ended = now(), outcome = %s, reason = %s, facts = coalesce(%s, coalesce(facts, '{}') || jsonb_strip_nulls(jsonb_build_object('last', step, 'share', share))), step = NULL, since = NULL, share = NULL, detail = NULL WHERE token = %s AND ended IS NULL", (outcome, reason, facts and Jsonb(facts), token))
+    c.execute("UPDATE runs SET ended = now(), outcome = %s, reason = %s, facts = coalesce(%s, coalesce(facts, '{}') || jsonb_strip_nulls(jsonb_build_object('share', share, 'detail', detail))), step = NULL, since = NULL, share = NULL, detail = NULL WHERE token = %s AND ended IS NULL", (outcome, reason, facts and Jsonb(facts), token))
 
 
 def plain(r):
@@ -402,7 +402,7 @@ def work(x):
         q = DB(6 * 3600)
         while not over.wait(min(10, LEASE / 10)):
             def tell(c):
-                alive(c, me, "worker", "working"); return renew(c, token, dict(watch.now(), facts=Jsonb(dict(watch.facts, times=dict(watch.times)))))
+                alive(c, me, "worker", "working"); return renew(c, token, dict(watch.now(), facts=Jsonb(dict(watch.facts, times=dict(watch.times), last=watch.last))))
             if not q(tell) and not over.is_set():
                 say(now.get("id"), "somebody else has this file now"); leave(3)
         if q.c:

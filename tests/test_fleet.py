@@ -328,7 +328,10 @@ def what_a_dead_worker_leaves(n):
         while not live and time.time() < end: live = F.sql("SELECT facts->>'codec', facts->>'old_bytes' FROM runs WHERE step = 'encode'"); time.sleep(.1)
         check(f"{n}: facts while it runs {i}", live == [["h264", str(len(F.files[A]))]], live); check(f"{n}: version of the worker {i}", F.sql("SELECT info->>'version' FROM programs") == [[M.VERSION]], F.sql("SELECT * FROM programs"))
         (os.killpg if sig == signal.SIGKILL else os.kill)(p.pid, sig); p.wait(10); time.sleep(3.5); F.sql("UPDATE files SET not_before = now()"); F.go("work", "--once")
-        q = F.sql("SELECT outcome, facts->>'codec', facts->>'last', facts->>'share' FROM runs ORDER BY started"); check(f"{n} {i}", q == [[outcome, "h264", "encode", "0.4"], ["ready", "h264", "", ""]], q)
+        q = F.sql("SELECT outcome, facts->>'codec', facts->>'last', facts->>'share', facts->>'detail' FROM runs ORDER BY started"); check(f"{n} {i}", q == [[outcome, "h264", "encode", "0.4", "crf 30"], ["ready", "h264", "", "", ""]], q)
+    F = Farm("dead3", {A: "GOOD"}); p = F.start("work", "--once", EVIL="fleet.save = lambda *a: time.sleep(60)"); end = time.time() + 15   # after the last step, before the note is there
+    while time.time() < end and F.sql("SELECT 1 FROM runs WHERE step IS NULL AND facts->>'last' = 'encode'") != [["1"]]: time.sleep(.1)
+    os.killpg(p.pid, signal.SIGKILL); p.wait(10); time.sleep(3.5); F.go("work", "--once"); q = F.sql("SELECT outcome, facts->>'last' FROM runs ORDER BY started LIMIT 1"); check(n + ": between two steps", q == [["lost", "encode"]], q)
     F = Farm("dead2", {A: "BOOM"}); F.go("work", "--once"); q = F.sql("SELECT outcome, facts->>'last' FROM runs"); check(n + ": trouble with the machine", q == [["retry", "encode"]], q)
 
 @case

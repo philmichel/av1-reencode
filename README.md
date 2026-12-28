@@ -44,7 +44,7 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 
 | Table | One line for |
 | --- | --- |
-| `runs` | every try of a worker: node, start, end, outcome, current step with its progress, facts about the original, every compression that was tried with its scores and size, time per step, CPU time, versions of the program and the tools, threads. Also of a worker that was killed: the last step it reported |
+| `runs` | every try of a worker: node, start, end, outcome, current step with its progress, facts about the original, every compression that was tried with its scores and size, time per step, CPU time, versions of the program and the tools, settings for parallel work. Also of a worker that was killed: the last step it reported |
 | `published` | every replaced file: when, old and new size, the same facts |
 | `scans` | every scan: files and bytes, new, changed, renamed, gone, waiting |
 | `history` | every change of state |

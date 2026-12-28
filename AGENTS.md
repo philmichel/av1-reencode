@@ -132,7 +132,7 @@ A release gets a tag without a `v`, for example `gh release create 0.2.0 --gener
 | Variable | Meaning |
 | --- | --- |
 | `AV1_REENCODE_FFMPEG`, `AV1_REENCODE_S2` | folder of ffmpeg and ffprobe with a slash at the end, path of ssimulacra2. Without them it takes what is installed |
-| `AV1_REENCODE_LP`, `AV1_REENCODE_PARALLEL` | threads of one encoder, small steps at the same time. Both 4 |
+| `AV1_REENCODE_LP`, `AV1_REENCODE_PARALLEL` | level of parallelism of one encoder (not a number of threads), small steps at the same time. Both 4 |
 | `AV1_REENCODE_LEASE` | seconds without a sign of life until a file goes to somebody else, 900 |
 | `AV1_REENCODE_VERSION` | set in the published image, `dev` everywhere else |
 | `AV1_REENCODE_PRESET`, `AV1_REENCODE_CRASH_AT`, `AV1_REENCODE_PG`, `AV1_REENCODE_PGDATA`, `AV1_REENCODE_OTHER`, `AV1_REENCODE_CLIPS` | only for tests |

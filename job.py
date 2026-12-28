@@ -23,8 +23,9 @@ class Watch:
         self.now_["done"] = frames
 
     def tried(self, crf, score, low, size, scenes):
-        """One line for every compression that was tried: scores, share of the old size (first and final scenes: only the picture, all: the whole file) and what was looked at."""
-        self.facts["tried"] = [*self.facts.get("tried", []), dict(crf=crf, score=round(score, 2), low=round(low, 2), size=round(size, 4), scenes=scenes)]
+        """One line for every compression that was tried: scores if it got that far, share of the old size (first and final scenes: only the picture, all: the whole file) and what was looked at."""
+        others = [x for x in self.facts.get("tried", []) if (x["crf"], x["scenes"]) != (crf, scenes)]
+        self.facts["tried"] = [*others, dict(crf=crf, score=score and round(score, 2), low=low and round(low, 2), size=round(size, 4), scenes=scenes)]
 
     def flags(self):
         """For the ffmpeg command that does this step."""
@@ -471,7 +472,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
     if s.st_size < rules.min_size:
         raise M.Skip("too small to be worth it")
     with there(path):
-        ident = swap.identity(path); p = M.probe(path); watch.facts.update(M.facts(path, p), old_bytes=s.st_size, rules=RULES, version=M.VERSION, threads=M.LP, parallel=M.PARALLEL); v, a, sub, target = M.eligible(path, p)
+        ident = swap.identity(path); p = M.probe(path); watch.facts.update(M.facts(path, p), old_bytes=s.st_size, rules=RULES, version=M.VERSION, lp=M.LP, parallel=M.PARALLEL); v, a, sub, target = M.eligible(path, p)
     if rules.simple and not M.simple(path, p):
         raise M.Skip("not one of the simple files")
     final = M.final_name(path, target)
@@ -501,8 +502,8 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
             if any(y <= x for x, y in zip(pts, pts[1:])):
                 raise M.Skip("frame times that do not increase")
             watch.step("verify"); copied = mux(src, p, v, a, sub, tb, pts, t["hold"], ivf, out, target); os.unlink(ivf)
-            new = swap.sha256(out)
-            r = verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch); watch.tried(crf, r["score"], r["score_low"], 1 - r["saved"], "all")
+            new = swap.sha256(out); size = os.path.getsize(out) / s.st_size; watch.tried(crf, None, None, size, "all")
+            r = verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch); watch.tried(crf, r["score"], r["score_low"], size, "all")
             if r["ok"]:
                 break
             if crf <= rules.crf_min or attempt == 2:
