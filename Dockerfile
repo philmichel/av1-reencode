@@ -3,7 +3,8 @@
 # "runtime" is the image that gets published. "test" is the same thing plus everything the tests need.
 FROM python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS base
 
-FROM base AS build
+# not the Python image, or each of its updates would build all the tools again. Both have to be the same Debian release
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS build
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     build-essential cmake git libbz2-dev libhwy-dev libjpeg62-turbo-dev liblcms2-dev liblzma-dev libpng-dev libx264-dev meson nasm ninja-build pkg-config xxd zlib1g-dev > /dev/null
 ENV PKG_CONFIG_PATH=/out/lib/pkgconfig

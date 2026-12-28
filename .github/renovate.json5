@@ -29,6 +29,12 @@
       ignoreTests: false,
     },
     {
+      description: 'Every update of the build image builds all the tools again, once a month is enough',
+      matchPackageNames: ['debian'],
+      schedule: ['* 0-5 1 * *'],
+      updateNotScheduled: false,
+    },
+    {
       description: 'Both parts of psycopg need the same version',
       groupName: 'psycopg',
       matchPackageNames: ['psycopg', 'psycopg-binary'],
