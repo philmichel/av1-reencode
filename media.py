@@ -220,8 +220,8 @@ def track_end(s, ext, unknown):
 
 
 def scan(path, v, sound, total, work, tell=lambda n: None):
-    """Look at every frame of the original once. Raise Skip for anything that the steps after this would lose, damage or bake in."""
-    n = "scan-idet.txt"
+    """Look at every frame of the original once. Raise Skip for anything that the steps after this would lose, damage or bake in. Return when each frame is shown."""
+    n = "scan-idet.txt"; shown = []
     c = ["nice", "-n", "15", FF + "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "repeat+level+info", "-copyts", "-threads", str(LP), "-i", u(os.path.abspath(path)), "-map", "0:V:0", "-an", "-sn", "-dn",
          "-fps_mode", "passthrough", "-vf", f"showinfo=checksum=0,idet,metadata=mode=print:key=lavfi.idet.single.current_frame:file={n},select=0", "-f", "null", "-"]
     looks, side_data, last, gap, bad, late, back, fields, n_ = set(), set(), None, 0.0, [], False, False, 0, 0
@@ -232,7 +232,7 @@ def scan(path, v, sound, total, work, tell=lambda n: None):
                 n_ += 1; n_ % 100 or tell(n_); fields += m[5] in "TB"
                 looks.add((m[4], Fraction(int(m[2]), int(m[3])) if int(m[2]) and int(m[3]) else Fraction(1)))
                 if m[1] not in ("NOPTS", "nan"):
-                    t = float(m[1]); back |= last is not None and t <= last; gap = max(gap, t - last if last is not None else 0); last = t
+                    t = float(m[1]); back |= last is not None and t <= last; gap = max(gap, t - last if last is not None else 0); last = t; shown.append(t)
             if "side data - " in l:   # not "elif": ffmpeg has several threads, one can speak in the middle of a line of another
                 side_data.add(l.split("side data - ", 1)[1].split(":")[0].split("(")[0].strip())
             if "[error]" in l or "[fatal]" in l or "corrupt decoded frame" in l:
@@ -278,6 +278,7 @@ def scan(path, v, sound, total, work, tell=lambda n: None):
             raise Skip(f"interlaced around frame {i}")
     if x and sum(x) > .05 * len(x):
         raise Skip("interlaced in many places")
+    return shown
 
 
 def picture_filter(v):
