@@ -11,6 +11,7 @@ fleet.py publish --library /library --staging /staging                          
 fleet.py publish --library /library --staging /staging --replace                # exactly one of these
 fleet.py resume  --library /library --staging /staging [ID]
 fleet.py requeue STATE [REASON] [--old-rules]                                   # look at skipped, failed or error files again
+fleet.py requeue ready --old-rules --library DIR --staging DIR                  # make finished videos of older rules again
 fleet.py status
 
 job.py FILE --work /local/scratch [--keep RESULT]                               # try a single file, never replaces anything
@@ -38,7 +39,7 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 - A renamed or moved file keeps its result. It is recognised by its number on the server (inode), size and date to the nanosecond, and only if exactly one file with them disappeared and exactly one appeared. In doubt it is a new file, which costs some work and nothing else.
 - Nobody works on a file that the last scan did not find. When it comes back, everything known about it is still there.
 - A file that was skipped only because it was moved or changed at that moment is looked at again by itself.
-- Every decision is stored with the number of the rules that made it (`RULES` in `job.py`). After a change of the rules, `requeue skipped --old-rules` looks at those files again.
+- Every decision is stored with the number of the rules that made it (`RULES` in `job.py`). After a change of the rules, `requeue skipped --old-rules` looks at those files again. `requeue ready --old-rules` deletes finished videos of older rules that nobody has published yet, and has them made again.
 
 ## Statistics
 
@@ -111,7 +112,7 @@ MP4 keeps its name. Older containers become `.mp4`. MKV becomes `.mp4` when ever
 
 ## Quality
 
-SVT-AV1 4.3.1 inside ffmpeg 9.1, preset 4, tune 0, 10 bit. The highest CRF up to 36 whose test scenes reach SSIMULACRA2 65 on average, with no scene below 60. The new file has to be at least 30 % smaller. Sound is copied when the container can hold it, otherwise converted to AAC.
+SVT-AV1 4.3.1 inside ffmpeg 9.1, preset 4, tune 0, 10 bit. The highest CRF up to 30 whose test scenes reach SSIMULACRA2 72 on average, with no scene below 66. The new file has to be at least 30 % smaller. Sound is copied when the container can hold it, otherwise converted to AAC.
 
 ## Checks on the finished file
 

@@ -80,13 +80,16 @@ Blind tests with one viewer:
 
 - Side by side, 98 rounds: at a score of 70 or more it was guessing. Below that the original was picked more often, but only by freezing pictures.
 - "Would you keep this?", 86 rounds, CRF 32 to 55: every version with a score of 60 or more was accepted, every rejected one had 58 or less.
-- 65 on average is 58 plus a margin, chosen after seeing the data. No scene below 60. CRF 36 is the upper end.
+- The first limits were 65 on average, no scene below 60, CRF up to 36: what the second test accepted, plus a margin.
+- Whole videos made with them, 11 of them looked at on a computer monitor with frozen pictures: 7 were too soft, skin and hair above all. All of those scored 65 to 68.5, the two above 69 were fine.
+- So since `RULES` 3 it is 72 on average, no scene below 66, CRF up to 30. That is the point where the first test became guessing, plus a margin. The same 7 places were made again with it: 6 were fine, and the seventh video would save less than 30 % now and stays as it is. With 75 all 7 were fine, for files a quarter larger.
 
 SSIMULACRA2 is known to be too generous in dark scenes. Material with many of them needs a look of its own.
 
 ### Declined, do not propose again without new facts
 
 - more than 4, 6 or 8 sampled scenes per file. A denser look found one scene at 58.6 in a file that had passed, a direct comparison showed no difference
+- `ac-bias` (1, 2, 4), variance boost (strength 1, 2), `tf-strength=1`, `ac-bias` with `tf-strength`. At the places that were too soft none of them kept more fine detail at the same size, and all scored 0.04 to 0.6 points lower (SVT-AV1 4.3.1, 7 scenes)
 - comparing the pitch of converted sound. Needs an encoder that makes other sound with the same loudness curve, and poor old recordings would cause false alarms
 - `swap.py` with open folder handles everywhere. Needs a folder exchanged within the same instant, and nothing is deleted even then
 - rejecting results of every older rule version. That could throw away up to 500 GB of finished work

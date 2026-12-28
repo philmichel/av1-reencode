@@ -21,7 +21,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
     if b[:4] == b"BOOM": raise RuntimeError(f"{path}: disk trouble")
     n = new_of(b); o = f"{work}/{os.getpid()}"; open(o, "wb").write(n); sha = hashlib.sha256(n).hexdigest(); job.store(o, keep, sha, log); os.unlink(o)
     weak = b[:4] == b"WEAK"
-    return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 70.0, score_low=10.0 if weak else 65.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mp4"))
+    return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 75.0, score_low=10.0 if weak else 70.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mp4"))
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
@@ -134,6 +134,9 @@ def files_that_are_still_arriving(n):
 @case
 def new_rules(n):
     F = Farm("rules", {"a/1.mp4": "SKIP", "a/2.mp4": "SKIP"}); F.go("work", "--once"); F.go("requeue", "skipped", "--old-rules"); check(n + ": nothing to do", F.out.startswith("0"), F.out + F.err); F.sql("UPDATE files SET rules = 0 WHERE id = '" + fleet.short("a/1.mp4") + "'"); F.go("requeue", "skipped", "--old-rules"); check(n, F.out.startswith("1 ") and F.state("a/1.mp4")[0] == "queued" and F.state("a/2.mp4")[0] == "skipped", F.out)
+    F = Farm("redo", {"a/1.mp4": "GOOD", "a/2.mp4": "GOOD"}); F.go("work", "--once", "--limit", "9"); two = ["requeue", "ready", "--old-rules", "--library", F.lib, "--staging", F.st]; old = fleet.short("a/1.mp4"); F.sql(f"UPDATE files SET rules = 1 WHERE id = '{old}'"); check(n + ": never all that is finished", F.go("requeue", "ready") == 2 and F.state("a/1.mp4")[0] == "ready", F.err)
+    F.go(*two); files = os.listdir(F.st + "/files"); check(n + ": finished ones are made again", F.out.startswith("1 ") and F.state("a/1.mp4")[0] == "queued" and F.state("a/2.mp4")[0] == "ready" and files and not any(x.startswith(old) for x in files), (F.out, F.err, files))
+    F.go("work", "--once"); check(n + ": and are finished again", F.state("a/1.mp4")[0] == "ready", F.state("a/1.mp4"))
 
 @case
 def two_scans(n):

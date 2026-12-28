@@ -738,12 +738,17 @@ def status(x):
 
 
 def requeue(x):
-    if x.state not in ("skipped", "failed", "error"):
-        print("only skipped, failed or error", file=sys.stderr); return 2
+    if x.state not in ("skipped", "failed", "error") and not (x.state == "ready" and x.old_rules and x.staging and x.library):
+        print("only skipped, failed or error, or ready with --old-rules, --library and --staging", file=sys.stderr); return 2
+    F = Folder(x.staging, x.library) if x.state == "ready" else None; farm = F and F.farm()
     def q(c):
-        R = c.execute("SELECT id FROM files WHERE state = %s AND reason LIKE %s AND (NOT %s OR rules IS DISTINCT FROM %s) FOR UPDATE", (x.state, x.reason, x.old_rules, job.RULES)).fetchall()
+        if F:
+            setup(c, farm, change=False)
+        R = c.execute("SELECT id, token FROM files WHERE state = %s AND coalesce(reason, '') LIKE %s AND (NOT %s OR rules IS DISTINCT FROM %s) FOR UPDATE", (x.state, x.reason, x.old_rules, job.RULES)).fetchall()
         for r in R:
-            move(c, r["id"], "queued", "again", tries=0, token=None)
+            if F:   # before the queue knows, or the publisher would find the video and use it again
+                F.forget(r["id"], r["token"])
+            move(c, r["id"], "queued", "again", tries=0, token=None, **(dict(result=None) if F else {}))
         return len(R)
     print(DB()(q), "files"); return 0
 
@@ -761,7 +766,7 @@ def main():
     P["work"].add_argument("--max-staged", type=float, default=500, help="GB of results that may wait for the publisher")
     P["publish"].add_argument("--replace", action="store_true", help="really replace originals, without this it only says what it would do")
     P["resume"].add_argument("id", nargs="?")
-    P["requeue"].add_argument("state"); P["requeue"].add_argument("reason", nargs="?", default="%", help="SQL LIKE pattern"); P["requeue"].add_argument("--old-rules", action="store_true", help="only files that older rules decided about")
+    P["requeue"].add_argument("state"); P["requeue"].add_argument("reason", nargs="?", default="%", help="SQL LIKE pattern"); P["requeue"].add_argument("--old-rules", action="store_true", help="only files that older rules decided about"); P["requeue"].add_argument("--library"); P["requeue"].add_argument("--staging")
     for k in ("scan", "work", "publish"):
         P[k].add_argument("--settle", type=float, default=24, help="hours nobody may have touched a file before anything happens to it")
     x = A.parse_args()
