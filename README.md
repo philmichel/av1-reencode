@@ -11,7 +11,7 @@ fleet.py publish --library /library --staging /staging                          
 fleet.py publish --library /library --staging /staging --replace                # exactly one of these
 fleet.py resume  --library /library --staging /staging [ID]
 fleet.py requeue STATE [REASON] [--old-rules]                                   # look at skipped, failed or error files again
-fleet.py requeue ready --old-rules --library DIR --staging DIR                  # make finished videos of older rules again
+fleet.py requeue ready --old-rules                                              # make finished videos again that do not meet the rules any more
 fleet.py status
 
 job.py FILE --work /local/scratch [--keep RESULT]                               # try a single file, never replaces anything
@@ -39,7 +39,7 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 - A renamed or moved file keeps its result. It is recognised by its number on the server (inode), size and date to the nanosecond, and only if exactly one file with them disappeared and exactly one appeared. In doubt it is a new file, which costs some work and nothing else.
 - Nobody works on a file that the last scan did not find. When it comes back, everything known about it is still there.
 - A file that was skipped only because it was moved or changed at that moment is looked at again by itself.
-- Every decision is stored with the number of the rules that made it (`RULES` in `job.py`). After a change of the rules, `requeue skipped --old-rules` looks at those files again. `requeue ready --old-rules` deletes finished videos of older rules that nobody has published yet, and has them made again.
+- Every decision is stored with the number of the rules that made it (`RULES` in `job.py`). After a change of the rules, `requeue skipped --old-rules` looks at those files again. `requeue ready --old-rules` does that with finished videos that the publisher would not take any more (`RULES_FROM`). It deletes nothing, the publisher tidies up later. Run it before a publisher with the new rules starts, or that one marks them as failed: then it is `requeue failed 'the result does not meet the rules'`.
 
 ## Statistics
 

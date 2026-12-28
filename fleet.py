@@ -562,7 +562,9 @@ class Publisher:
 
     def place(self, f):
         i, t = f["id"], f["token"]; path = self.F.path(i)
-        self.db(lambda c: move(c, i, "publishing")); swap._step("fleet-publishing")
+        if not self.db(lambda c: c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s AND state = 'ready' FOR UPDATE", (i, t)).fetchone() and move(c, i, "publishing")):
+            return   # somebody put it back into the queue meanwhile
+        swap._step("fleet-publishing")
         try:
             now, other = again(self.look, f)
         except OSError as e:
@@ -637,7 +639,7 @@ class Publisher:
             q = self.rows("id = %s", i); r = self.F.note(i, t)
             if q and q[0]["token"] == t and q[0]["state"] in ("working", *HELD) or not q and r:   # still in use, or the database is older than the video
                 continue
-            if r and q[0]["state"] == "queued" and self.holds(self.F.path(i), r["sha_old"]):
+            if r and fit(r) and q[0]["state"] == "queued" and self.holds(self.F.path(i), r["sha_old"]):
                 self.db(lambda c: move(c, i, "ready", "found in the staging folder", token=t, result=r) if c.execute("SELECT 1 FROM files WHERE id = %s AND state = 'queued' FOR UPDATE", (i,)).fetchone() else None); continue
             self.F.forget(i, t)
 
@@ -738,17 +740,15 @@ def status(x):
 
 
 def requeue(x):
-    if x.state not in ("skipped", "failed", "error") and not (x.state == "ready" and x.old_rules and x.staging and x.library):
-        print("only skipped, failed or error, or ready with --old-rules, --library and --staging", file=sys.stderr); return 2
-    F = Folder(x.staging, x.library) if x.state == "ready" else None; farm = F and F.farm()
+    if x.state not in ("skipped", "failed", "error") and not (x.state == "ready" and x.old_rules):
+        print("only skipped, failed or error, or ready with --old-rules", file=sys.stderr); return 2
     def q(c):
-        if F:
-            setup(c, farm, change=False)
-        R = c.execute("SELECT id, token FROM files WHERE state = %s AND coalesce(reason, '') LIKE %s AND (NOT %s OR rules IS DISTINCT FROM %s) FOR UPDATE", (x.state, x.reason, x.old_rules, job.RULES)).fetchall()
+        if x.state == "ready":   # only what the publisher would not take any more. The staged copies stay until it tidies up
+            R = c.execute("SELECT id FROM files WHERE state = 'ready' AND coalesce(reason, '') LIKE %s AND (result->>'rules')::int < %s FOR UPDATE", (x.reason, job.RULES_FROM)).fetchall()
+        else:
+            R = c.execute("SELECT id FROM files WHERE state = %s AND reason LIKE %s AND (NOT %s OR rules IS DISTINCT FROM %s) FOR UPDATE", (x.state, x.reason, x.old_rules, job.RULES)).fetchall()
         for r in R:
-            if F:   # before the queue knows, or the publisher would find the video and use it again
-                F.forget(r["id"], r["token"])
-            move(c, r["id"], "queued", "again", tries=0, token=None, **(dict(result=None) if F else {}))
+            move(c, r["id"], "queued", "again", tries=0, token=None)
         return len(R)
     print(DB()(q), "files"); return 0
 
@@ -766,7 +766,7 @@ def main():
     P["work"].add_argument("--max-staged", type=float, default=500, help="GB of results that may wait for the publisher")
     P["publish"].add_argument("--replace", action="store_true", help="really replace originals, without this it only says what it would do")
     P["resume"].add_argument("id", nargs="?")
-    P["requeue"].add_argument("state"); P["requeue"].add_argument("reason", nargs="?", default="%", help="SQL LIKE pattern"); P["requeue"].add_argument("--old-rules", action="store_true", help="only files that older rules decided about"); P["requeue"].add_argument("--library"); P["requeue"].add_argument("--staging")
+    P["requeue"].add_argument("state"); P["requeue"].add_argument("reason", nargs="?", default="%", help="SQL LIKE pattern"); P["requeue"].add_argument("--old-rules", action="store_true", help="only files that older rules decided about")
     for k in ("scan", "work", "publish"):
         P[k].add_argument("--settle", type=float, default=24, help="hours nobody may have touched a file before anything happens to it")
     x = A.parse_args()
