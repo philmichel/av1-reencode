@@ -446,6 +446,8 @@ def finished_video_waits_for_the_storage(n):
         for e in ("ESTALE", "EIO"):
             F = Farm(f"away{i}{e.lower()}", {A: "GOOD"}); c = F.go("work", "--once", EVIL="import shutil\n" + AWAY + evil.replace("{e}", "errno." + e)); t = F.staged()
             check(f"{n}: {what}, {e}", c == 0 and F.state(A)[:2] == ["ready", "1"] and F.good_copy(A) and len(t) == 2 and "Geheim" not in F.err and "waiting for the storage" in F.err, (c, F.state(A), t, F.err))
+    for i, (what, evil) in enumerate((("link", "real = os.link\ndef f(a, b, *q, **z): real(a, b, *q, **z); raise OSError(errno.EEXIST, 'x', b)\nos.link = f"), ("rename", "real = os.rename\ndef f(a, b, *q, **z): real(a, b, *q, **z); raise OSError(errno.ENOENT, 'x', a)\nos.rename = f"))):
+        F = Farm(f"replay{i}", {A: "GOOD"}); c = F.go("work", "--once", EVIL="import errno\n" + evil); check(f"{n}: a restarted server denies a {what} that worked", c == 0 and F.state(A)[:2] == ["ready", "1"] and F.good_copy(A) and len(F.staged()) == 2, (c, F.state(A), F.staged(), F.err))
     F = Farm("awaylease", {A: "GOOD"}); w = F.start("work", "--once", EVIL="import shutil\n" + AWAY + T[0][1].replace("{e}", "errno.ESTALE").replace("len(k) < 5", "len(k) < 200")); time.sleep(4.5)   # longer than the lease
     c = F.go("work", "--once"); check(n + ": nobody else gets it meanwhile", F.state(A)[0] == "working" and c == 0, F.state(A)); w.wait(60); check(n + ": then it is ready", F.state(A)[:2] == ["ready", "1"] and F.good_copy(A), F.state(A))
     F = Farm("awaystop", {A: "GOOD"}); w = F.start("work", "--once", EVIL="import shutil\n" + AWAY + T[0][1].replace("{e}", "errno.ESTALE").replace("len(k) < 5", "True")); time.sleep(2); os.kill(w.pid, signal.SIGTERM); w.wait(10); check(n + ": can be stopped while it waits", F.state(A)[:2] == ["queued", "0"], F.state(A))
@@ -456,8 +458,7 @@ def finished_video_waits_for_the_storage(n):
 def scans_take_turns_from_the_start(n):
     """Everything a scan reads or creates in the staging folder happens while it holds the lock, or it goes on with the names of yesterday."""
     F = Farm("turns", {A: "GOOD"}); w = F.d + "/w1"; a = F.start("scan", EVIL=WAIT + f"real = fleet.Folder.load\ndef f(s):\n x = real(s); wait({w!r}); return x\nfleet.Folder.load = f"); until(w)
-    p = f"{F.lib}/{B}"; os.makedirs(os.path.dirname(p), exist_ok=True); b = b"GOOD" + random.randbytes(60_000); open(p, "wb").write(b); F.files[B] = b; c = F.go("scan"); open(w + ".go", "w").close(); a.wait(30)
-    if c == 5: c = F.go("scan")
+    p = f"{F.lib}/{B}"; os.makedirs(os.path.dirname(p), exist_ok=True); b = b"GOOD" + random.randbytes(60_000); open(p, "wb").write(b); F.files[B] = b; c = F.go("scan"); open(w + ".go", "w").close(); a.wait(30); check(n + ": one at a time", c == 5 and a.returncode == 0, (c, a.returncode)); c = F.go("scan")
     ids = {x[0] for x in F.sql("SELECT id FROM files")}; names = {json.loads(l)[0] for l in open(F.st + "/names.jsonl")}; check(n + ": every file has its name", c == 0 and len(ids) == 2 and ids <= names, (c, ids, names))
     F = Farm("turnsnew", {A: "GOOD"}); shutil.rmtree(F.st); os.makedirs(F.st); F.sql("TRUNCATE files, history, runs, published, farm, scans, programs"); w = F.d + "/w1"
     a = F.start("scan", EVIL=WAIT + f"real = fleet.save\ndef f(p, *q):\n if p.endswith('farm.json'): wait({w!r})\n return real(p, *q)\nfleet.save = f"); until(w); c = F.go("scan"); open(w + ".go", "w").close(); a.wait(30)

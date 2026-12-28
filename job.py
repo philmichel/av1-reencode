@@ -96,7 +96,12 @@ def store(out, to, sha, log=print):
             shutil.copyfileobj(f, g, 8 << 20); g.flush(); os.fsync(g.fileno())
         if swap.sha256(part, drop_cache=True) != sha:
             raise RuntimeError("the stored copy differs, check storage and network")
-        os.link(part, to); drop(); swap._sync_dir(os.path.dirname(os.path.abspath(to)))
+        try:
+            os.link(part, to)
+        except FileExistsError:   # a server that has just restarted may say this about our own link
+            if (x := swap.fresh(to)) is None or x.st_ino != swap.fresh(part).st_ino:
+                raise
+        drop(); swap._sync_dir(os.path.dirname(os.path.abspath(to)))
     try:
         patient(step, log)
     except BaseException:

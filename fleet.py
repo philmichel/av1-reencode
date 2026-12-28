@@ -258,7 +258,13 @@ def save(path, text):
     t = f"{path}.{os.getpid()}.tmp"
     with open(t, "w") as f:
         f.write(text); f.flush(); os.fsync(f.fileno())
-    os.rename(t, path); swap._sync_dir(os.path.dirname(path))
+    try:
+        os.rename(t, path)
+    except FileNotFoundError:   # a server that has just restarted may say this about a rename that worked
+        with open(path) as f:
+            if f.read() != text:
+                raise
+    swap._sync_dir(os.path.dirname(path))
 
 
 def clean(text, library):
