@@ -499,7 +499,9 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
         watch.step("check"); t = M.timing(src, v); watch.facts["video_bytes"] = t["video_bytes"]; watch.step("check", t["packets"])
         if src.endswith(".mkv") and M.linked_chapters(src):
             raise M.Skip("linked or ordered chapters")
-        M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)
+        shown_ = M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)
+        if len(shown_) == t["packets"]:   # AVI and VC-1 only store when a frame is decoded, and it is shown later
+            t["times"] = shown_
         crf, _ = search(src, p, v, t, rules, work, log, watch)
         for attempt in range(3):
             ivf, crc, out = f"{work}/v.ivf", f"{work}/s.crc", f"{work}/out.{target}"
