@@ -31,9 +31,10 @@ if __name__ == "__main__":
     for n, text in (("late", "[in#0/mpeg @ 0x1] [warning] New audio stream with index 2 at pos:1 and DTS:20.5s"), ("error", "[h264 @ 0x1] [error] something is broken")):   # ffmpeg has several threads, one can speak in the middle of a line of another
         os.makedirs(f"{W}/{n}"); os.symlink(M.FF + "ffprobe", f"{W}/{n}/ffprobe"); script(n + "/ffmpeg", f"case \"$*\" in *showinfo*) {M.FF}ffmpeg \"$@\" 2>&1 | sed 's|^\\(.* n: *700 .* type:.\\)|\\1 {text}|' >&2; exit;; esac\nexec {M.FF}ffmpeg \"$@\"\n")
     count = 'n=$(mktemp -u %s/calls.XXXXXX); touch "$n"; c=$(ls %s | grep -c calls)\n' % (W, W)
+    # two calls at the same moment can both see 4, so the first one from the third on fails, and only that one
     C = [("no scoring tool", {"AV1_REENCODE_S2": W + "/none"}, "RuntimeError"), ("no ffmpeg at all", {"AV1_REENCODE_FFMPEG": W + "/none/"}, "RuntimeError"),
          ("ffprobe but no ffmpeg", {"AV1_REENCODE_FFMPEG": W + "/half/"}, "RuntimeError"), ("ffmpeg not executable", {"AV1_REENCODE_FFMPEG": W + "/noexec/"}, "RuntimeError"), ("encoder killed", {"AV1_REENCODE_FFMPEG": W + "/kill/"}, "RuntimeError"), ("encoder fails", {"AV1_REENCODE_FFMPEG": W + "/fail/"}, "Failed"),
-         ("scoring fails at once", {"AV1_REENCODE_S2": script("s1", "exit 1\n")}, "Failed"), ("one of many scores fails", {"AV1_REENCODE_S2": script("s2", count + f'[ "$c" = 3 ] && exit 1\nexec {M.S2} "$@"\n')}, "Failed"),
+         ("scoring fails at once", {"AV1_REENCODE_S2": script("s1", "exit 1\n")}, "Failed"), ("one of many scores fails", {"AV1_REENCODE_S2": script("s2", count + f'[ "$c" -ge 3 ] && mkdir {W}/failed 2> /dev/null && exit 1\nexec {M.S2} "$@"\n')}, "Failed"),
          ("scoring killed", {"AV1_REENCODE_S2": script("s3", "kill -9 $$\n")}, "RuntimeError"),
          ("late track in another line", {"AV1_REENCODE_FFMPEG": W + "/late/"}, "Skip a track that starts late"), ("error in another line", {"AV1_REENCODE_FFMPEG": W + "/error/"}, "Skip the original has playback errors")]
     after = "real = {f}\ndef f(p, *q):\n x = real(p, *q); {do}; return x\n{f} = f"   # what a person or the server does while the original is read

@@ -11,8 +11,10 @@ V = lambda size="640x360", rate="25", d=64: ["-f", "lavfi", "-i", f"testsrc2=s={
 H = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-c:a", "aac", "-b:a", "128k"]
 def srt(p): open(p, "w").write("1\n00:00:05,000 --> 00:00:08,000\nHello\n\n2\n00:00:20,000 --> 00:00:22,000\nWorld\n"); return p
 def meta(p): open(p, "w").write(";FFMETADATA1\ntitle=A title\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=30000\ntitle=one\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=30000\nEND=64000\ntitle=two\n"); return p
+def whole(p): open(p, "w").write(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=120000\ntitle=all of it\n"); return p
 GOOD = {
  "long.mp4": lambda o, d: ff(*V("854x480", d=590), *H, o),   # for the memory check at the end
+ "chapters-long.mp4": lambda o, d: ff(*V(rate="10", d=120), "-i", whole(d + "/m"), *H, "-ar", "44100", "-map", "0", "-map", "1", "-map_chapters", "2", o),   # with this frame rate and sound, ffmpeg's own clock for the MP4 is so fine that a chapter of 95 seconds is too long
  "plain.mp4": lambda o, d: ff(*V(rate="30000/1001"), *H, o),
  "shape.mp4": lambda o, d: ff(*V("720x480"), *H, "-vf", "setsar=355/476", o),
  "rotated.mp4": lambda o, d: (ff(*V(), *H, d + "/r.mp4"), ff("-display_rotation:v:0", "90", "-i", d + "/r.mp4", "-map", "0", "-c", "copy", o)),
@@ -112,7 +114,7 @@ GOOD |= {"two-subs.mkv": two_subs, "all-late.mkv": shifted(two_subs), "chapters-
  "subs.mp4": lambda o, d: ff(*V(), "-i", srt(d + "/a.srt"), *H, "-map", "0", "-map", "1", "-map", "2", "-c:s", "mov_text", o)}
 def extras(p):
     """subtitle lines and chapters, with times from the first picture on"""
-    r = json.loads(subprocess.run([M.FF + "ffprobe", "-v", "error", "-show_streams", "-show_chapters", "-of", "json", p], capture_output=True, text=True).stdout); z = float(r["streams"][0]["start_time"]); out = [(c["tags"]["title"], round(max(0, float(c["start_time"]) - z), 2)) for c in r["chapters"]]
+    r = json.loads(subprocess.run([M.FF + "ffprobe", "-v", "error", "-show_streams", "-show_chapters", "-of", "json", p], capture_output=True, text=True).stdout); z = float(r["streams"][0]["start_time"]); out = [(c["tags"]["title"], *(round(max(0, float(c[k]) - z), 1) for k in ("start_time", "end_time"))) for c in r["chapters"]]
     for i in range(sum(s["codec_type"] == "subtitle" for s in r["streams"])):
         x = subprocess.run([M.FF + "ffmpeg", "-v", "error", "-copyts", "-i", p, "-map", f"0:s:{i}", "-f", "srt", "-"], capture_output=True, text=True).stdout; sec = lambda h, m, s: int(h) * 3600 + int(m) * 60 + float(s.replace(",", ".")) - z
         out += [(i, round(sec(*m[:3]), 1), round(sec(*m[3:6]), 1), m[6]) for m in re.findall(r"(\d+):(\d+):([\d,]+) --> (\d+):(\d+):([\d,]+)\n(.*?)\n\n", x, re.S)]
