@@ -105,7 +105,7 @@ jobs:
       # a few videos of each kind. The complete set belongs to every change of the tools or the encoding, see AGENTS.md
       - name: Test
         env:
-          ONLY: ${{ !inputs.all_videos && 'plain.mp4|old.wmv|two-subs|chapters-two|second-track-late|size-changes.mkv|audio shifted|green second' || '' }}
+          ONLY: ${{ !inputs.all_videos && 'plain.mp4|old.wmv|two-subs|chapters-two|chapters-long|second-track-late|size-changes.mkv|audio shifted|green second' || '' }}
         run: docker run --rm ${{ matrix.options }} av1-reencode:test ${{ matrix.command }}
 
   publish:

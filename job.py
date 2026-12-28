@@ -244,7 +244,7 @@ def mux(src, p, v, a, sub, tb, pts, hold, ivf, out, target):
         d = Fraction(v["width"], v["height"]) * M.sar(v); c += ["-aspect:v:0", f"{d.numerator}:{d.denominator}"]
     if target == "mp4":
         f = tb.denominator; c += ["-video_track_timescale", str(f * math.ceil(10000 / f)), "-movflags", "+faststart", "-f", "mp4"]
-        if ch:   # ffmpeg's own choice is so fine with 44.1 kHz sound that a chapter of more than 8 minutes does not fit into its 31 bits
+        if ch:   # ffmpeg's own choice is often so fine that a chapter of a few minutes does not fit into its 31 bits
             c += ["-movie_timescale", "10000"]
     else:
         c += ["-f", "matroska"]
