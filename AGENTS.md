@@ -197,7 +197,7 @@ For a deployment:
 
 - Workers: library mounted read-only, staging folder writable, scratch space of three times the largest file on a local disk, 10 GB of memory. Any number of them.
 - Publisher: a StatefulSet with one replica that runs as the owner of the files.
-- The staging folder has to be on the same storage as the library, support `flock` and stay out of the scanned library.
+- The staging folder can be a file system of its own, the publisher copies out of it. It has to support `flock` and stay out of the scanned library.
 - Before the first `--replace`: check that a ZFS dataset does not have `sync=disabled` and that an NFS export is not `async`. Start with a small `--limit` and look at the results.
 - A media index that watches the library needs a rescan after replacements, and must not clean up missing files in between.
 
