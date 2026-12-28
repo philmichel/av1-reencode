@@ -116,10 +116,18 @@ The `Dockerfile` is the only place that says which tools are used. It builds ffm
 
 - The limits come from viewing tests with SVT-AV1 4.3.1, ffmpeg 9.1 and ssimulacra2 2.1. The image gave the same file, byte for byte, as the builds used back then.
 - **An update of a tool built from source is never merged by itself.** Encode the same clips with the old and the new image. If scores or sizes moved, the limits need a new look, and `RULES` has to go up.
-- Everything else (base image, psycopg, GitHub Actions) Renovate merges once all tests have passed. Nothing gets deployed by that.
+- Everything else (base image, psycopg, GitHub Actions) Renovate merges once all tests have passed. Nothing gets published by that, it is part of the next release.
 - The image is amd64 only and runs as any user. It writes only to `--work` and to the staging folder.
 
-GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group, and publishes `runtime` from `main` as `ghcr.io/philmichel/av1-reencode`, tagged `latest` and with the commit. Deployments pin the digest.
+GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version and `latest`. Deployments pin version and digest.
+
+A release gets a tag without a `v`, for example `gh release create 0.2.0 --generate-notes`. A new image restarts the workers and costs the encodes that are running, so collect changes that are not urgent. A maintainer decides about every release.
+
+| Part | Goes up when |
+| --- | --- |
+| patch | something is fixed or faster, videos are encoded and judged as before |
+| minor | there is a new feature, or `RULES` went up, or a tool that changes the results |
+| major | first when `--replace` has proven itself on a real library, later when an update needs steps by hand, for example a new `fleet.LAYOUT` |
 
 | Variable | Meaning |
 | --- | --- |
