@@ -38,11 +38,26 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      pages_only: ${{ steps.changes.outputs.pages_only }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      # nothing else uses the code of the pages. A push to main and a release always test everything
+      - name: See if only the pages have changed
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if grep -qvE '^(web\.py|[a-z]+\.html|tests/test_web\.py|tests/browser\.mjs|[A-Z]+\.md)$' <<< "$files"; then
+            echo "pages_only=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "pages_only=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -59,6 +74,7 @@ jobs:
   test:
     name: Test ${{ matrix.name }}
     needs: build
+    if: needs.build.outputs.pages_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -77,18 +93,19 @@ jobs:
           - name: whole videos
             options: -e ONLY -e PARALLEL=4
             command: tests/run.sh media
-          - name: page for comparing
-            command: tests/run.sh web
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Buildx
+      - &buildx
+        name: Setup Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Get the image from the cache
+      - &image
+        name: Get the image from the cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -111,9 +128,26 @@ jobs:
           ONLY: ${{ !inputs.all_videos && 'plain.mp4|old.wmv|two-subs|chapters-two|chapters-long|second-track-late|size-changes.mkv|audio shifted|green second' || '' }}
         run: docker run --rm ${{ matrix.options }} av1-reencode:test ${{ matrix.command }}
 
+  pages:
+    name: Test pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+
+      - *buildx
+
+      - *image
+
+      - name: Test
+        run: docker run --rm av1-reencode:test tests/run.sh web
+
   publish:
     name: Publish
-    needs: test
+    needs: [test, pages]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 60

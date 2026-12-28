@@ -429,7 +429,7 @@ def work(x):
             if x.once:
                 break
             time.sleep(x.pause); continue
-        ident = now["id"] = f["id"]; watch = job.Watch(); over = threading.Event(); threading.Thread(target=beat, args=(token, over, watch), daemon=True).start(); done += 1; staged = F.staged(ident, token); path = result = reason = None; machine = False; wait = 0; more = {}
+        ident = now["id"] = f["id"]; watch = job.Watch(); watch.facts["old_bytes"] = f["size"]; over = threading.Event(); threading.Thread(target=beat, args=(token, over, watch), daemon=True).start(); done += 1; staged = F.staged(ident, token); path = result = reason = None; machine = False; wait = 0; more = {}
         try:
             path = F.path(ident)
             if not F.inside(path):

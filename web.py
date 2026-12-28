@@ -4,7 +4,7 @@ web.py --library DIR --staging DIR --cache DIR [--listen 127.0.0.1] [--port 8080
 
 A browser cannot keep two videos on the same frame. So both versions go into one video, the original above the new one, and the page takes that picture apart again. Below them is a strip with the number of the frame in black and white blocks, so the page knows which frame it shows and can ask for exactly that one without compressing it again.
 There is no login. It has to run behind something that asks for one."""
-import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, shutil, stat, sys, threading, time, traceback, urllib.parse
+import argparse, bisect, collections, contextlib, hashlib, http.server, json, os, re, stat, sys, threading, time, traceback, urllib.parse
 from fractions import Fraction
 import fleet, job, media as M, swap
 
@@ -117,7 +117,12 @@ class Cache:
     """Files that are made once. Two requests for the same one wait for each other, the oldest ones go first."""
     def __init__(self, folder):
         self.d, self.lock, self.busy, self.info = os.path.join(folder, "av1-reencode-clips"), threading.Lock(), collections.defaultdict(threading.Lock), {}
-        shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
+        os.makedirs(self.d, exist_ok=True)
+        if os.path.islink(self.d):
+            raise RuntimeError(self.d + " must not be a link")
+        for e in list(os.scandir(self.d)):   # left over from last time, only names that this program gives. Of a link only the link goes
+            if re.fullmatch(r"[0-9a-f]{24}\.(mp4(\.part(\.[xy])?)?|png(\.part)?)", e.name) and not e.is_dir(follow_symlinks=False):
+                os.unlink(e.path)
 
     def get(self, key, ext, make):
         name = hashlib.sha256(key.encode()).hexdigest()[:24] + ext; p = os.path.join(self.d, name)

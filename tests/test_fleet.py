@@ -194,6 +194,11 @@ def crash_while_the_staged_files_are_deleted(n):
         b = F.go("publish", "--replace", "--once"); check(f"{n} {i}", (a, b) == (77, 0) and F.replaced(r) and F.state(r)[0] == "done" and F.saved() and not F.staged(), (a, b, F.state(r), F.staged(), F.err))
 
 @case
+def skipped_right_away_still_has_its_size(n):
+    F = Farm("linked", {"a/video0.mp4": "GOOD"}); p = F.lib + "/a/video0.mp4"; os.link(p, F.d + "/second name"); F.go("work", "--once", REAL="1")
+    check(n, F.state("a/video0.mp4")[2] == "has other hard links" and F.sql("SELECT facts->>'old_bytes' FROM runs") == [[str(os.path.getsize(p))]], (F.state("a/video0.mp4"), F.sql("SELECT outcome, facts FROM runs"), F.err))
+
+@case
 def video_moved_or_deleted_while_a_worker_looks_at_it(n):
     for i, what in enumerate((f"os.rename(p, os.path.dirname(p) + '/moved.mp4')", "os.unlink(p)")):
         F = Farm(f"looked{i}", {"a/video0.mp4": "GOOD"}); c = F.go("work", "--once", REAL="1", EVIL=f"real = M.probe\ndef f(p): {what}; return real(p)\nM.probe = f"); check(f"{n} {i}", c == 0 and F.state("a/video0.mp4")[0] == "skipped" and F.state("a/video0.mp4")[2] == "the file is gone", (c, F.state("a/video0.mp4"), F.err))

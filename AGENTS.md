@@ -121,7 +121,7 @@ The `Dockerfile` is the only place that says which tools are used. It builds ffm
 - Everything else (base image, psycopg, GitHub Actions) Renovate merges once all tests have passed. Nothing gets published by that, it is part of the next release.
 - The image is amd64 only and runs as any user. It writes only to `--work` and to the staging folder.
 
-GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version, and with `latest` unless it is a pre-release such as `0.2.0-rc.1`. Deployments pin version and digest.
+GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group. A pull request that changes nothing but the pages runs only `web`. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version, and with `latest` unless it is a pre-release such as `0.2.0-rc.1`. Deployments pin version and digest.
 
 A release gets a tag without a `v`, for example `gh release create 0.2.0 --generate-notes`. A new image restarts the workers and costs the encodes that are running, so collect changes that are not urgent. A maintainer decides about every release.
 
