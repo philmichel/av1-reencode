@@ -35,7 +35,7 @@ def one(name):
     check(f"{name}: nothing left", not [k for k in left if k.endswith((".json", ".txt", ".crc0", ".crc1"))], left); return x, n, said
 
 with ThreadPoolExecutor(4) as pool: R = dict(zip(KINDS, pool.map(one, KINDS)))
-print({k: x[1:] for k, x in R.items()}); check("all of them are compared in pieces", all(x[1] == job.PIECES for x in R.values())); check("usual files are entered in the middle", not any(R[k][2] for k in ("b-frames.mp4", "open-groups.mkv", "one-key-frame.mp4", "uneven.mkv", "fast.mp4", "plain.avi"))); check("some of them cannot be entered there", any(x[2] for x in R.values()))
+print({k: x[1:] for k, x in R.items()}); check("all of them are compared in pieces", all(x[1] == job.PIECES for x in R.values())); check("none of them had to be read twice", not any(x[2] for x in R.values()))
 x = R["b-frames.mp4"][0]; real = job.span, job.measure
 def shifted(t, start, a, b, jump): k = int(a > 0 and b < len(t[1])); return real[0](t, start, a + k, b + k, jump)   # the inner pieces are one frame too late, but as long as expected
 def second(t, start, a, b, jump): return (shifted if t is x[5] else real[0])(t, start, a, b, jump)

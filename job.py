@@ -379,6 +379,8 @@ def span(x, start, a, b, jump):
     """How to read only the frames a to b - 1: (option for the movie filter, filter). With a jump the limits are times between two frames, without one it counts."""
     t = lambda n: float((x[1][n - 1] + x[1][n]) * x[0] / 2)
     unit, limit = ("", lambda n: f"{t(n):.6f}") if jump else ("_frame", str)
+    if jump and b == len(x[1]):   # the last frame of old formats has no time, and trim would drop it
+        return f":sp={max(0, t(a) - start - 2):.3f}", f"select='gte(t,{t(a):.6f})+isnan(t)',"
     return f":sp={max(0, t(a) - start - 2):.3f}" if jump else "", "trim=" + ":".join(([f"start{unit}={limit(a)}"] if a else []) + ([f"end{unit}={limit(b)}"] if b < len(x[1]) else [])) + ","
 
 
