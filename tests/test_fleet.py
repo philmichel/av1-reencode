@@ -25,7 +25,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
-    if "REAL" not in os.environ: job.process = fake
+    if "REAL" not in os.environ: job.process = fake; M.all_played = lambda *a: None   # the videos here are only noise
     exec(os.environ.get("EVIL", ""))   # a test can put trouble into this process
     sys.argv[1:] = sys.argv[2:]; sys.exit(fleet.main())
 
@@ -299,6 +299,14 @@ def tables_of_another_version(n):
 def note_that_does_not_fit(n):
     for i, (c, want) in enumerate(((dict(rules=job.RULES_FROM - 1), "failed"), (dict(preset=6), "failed"), (dict(crf=None), "failed"), (dict(old_bytes=10 ** 12), "queued"), (dict(new_bytes=5), "queued"), (dict(token="x"), "queued"), (dict(id="x"), "queued"))):
         F = Farm(f"unfit{i}", {A: "GOOD"}); F.go("work", "--once"); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]; r = dict(json.load(open(j)), **c); open(j, "w").write(json.dumps(r)); e = F.go("publish", "--replace", "--once"); check(f"{n} {c}", e == 0 and F.tree()[A][0] == F.files[A] and F.state(A)[0] == want and F.sql("SELECT count(*) FROM published") == [["0"]], (e, F.state(A), F.err))
+
+@case
+def original_with_a_part_that_is_not_played(n):
+    for i, (what, want) in enumerate((("M.Skip(f'a part of {p} is in the file but not played')", "skipped"), ("subprocess.TimeoutExpired('ffprobe', 1800)", "ready"))):
+        F = Farm(f"leftout{i}", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.sql("UPDATE files SET result = jsonb_set(result, '{rules}', '3')")
+        for j in (f"{F.st}/files/{x}" for x in F.staged() if x.endswith(".json")): r = json.load(open(j)); open(j, "w").write(json.dumps(dict(r, rules=3)))   # made before the workers looked at this
+        c = F.go("publish", "--replace", "--once", EVIL=f"def f(p):\n if str(p) == {F.lib + '/' + A!r}: raise {what}\nM.all_played = f"); s = F.state(A)
+        check(f"{n} {i}", c == 0 and s[0] == want and not F.replaced(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and F.good_copy(A) == (want == "ready"), (c, s, F.staged(), F.err)); check(f"{n} {i}: no name", SECRET not in s[2] + F.err, s)
 
 @case
 def only_the_rights_changed(n):

@@ -12,7 +12,7 @@ A result is a video (ID-TOKEN), a note about it (.json) and, from the moment the
 Statistics: runs has a line for every try of a worker, published one for every replaced video, scans one for every scan. published.jsonl in the staging folder holds the same as published and fills it again after the database was lost. A video counts once, no matter how often a step was repeated.
 
 The database never sees a file name, only a short id. The names are in the staging folder (names.jsonl). Connection settings come from the usual PG* variables."""
-import argparse, contextlib, errno, fcntl, hashlib, json, os, re, secrets, shutil, signal, socket, stat, sys, threading, time, traceback
+import argparse, contextlib, errno, fcntl, hashlib, json, os, re, secrets, shutil, signal, socket, stat, subprocess, sys, threading, time, traceback
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -559,6 +559,12 @@ class Publisher:
             return None, ("queued", "the original changed")
         if final != path and swap.fresh(final) is not None:
             return None, ("skipped", "a file with the new name already exists")
+        try:
+            M.all_played(path)   # the workers only look at this since RULES 4
+        except (M.Skip, M.Failed) as e:
+            return None, ("skipped" if isinstance(e, M.Skip) else "failed", job.scrub(str(e), path))
+        except (subprocess.TimeoutExpired, RuntimeError):   # trouble with this machine, not with the video
+            return None, ("ready", "looking at the original did not work, again later", 3600)
         video = self.F.video(f["id"], f["token"])
         if video is None or not self.holds(video, r["sha_new"]) or os.path.getsize(video) != r["new_bytes"]:
             return None, ("queued", "the staged copy is missing or damaged")

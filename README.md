@@ -117,6 +117,7 @@ Ordinary 8 or 10 bit video in H.264 or an older codec, larger than 100 MB. Every
 - HDR, unusual colours, VR and 3D
 - interlaced, also when only a part is
 - closed captions inside the picture data, cover pictures, unknown extra tracks, linked chapters, tags from a phone or camera or a place that would get lost
+- more than a second of picture or sound that is in the file, but that the file tells players to leave out
 - a picture that changes size, shape or colours, a hole or a jump in the clock, a track that starts late, a last picture that stays on screen without sound
 - any playback error
 - hard links, or a new name that is already taken

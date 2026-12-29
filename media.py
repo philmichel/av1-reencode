@@ -73,6 +73,20 @@ def probe(path):
     return p
 
 
+def all_played(path, p=None):
+    """MP4 can tell the player to leave out a part of a track. ffmpeg follows that, so no other check would miss the part. But it is in the file, and some players show it."""
+    p = p or probe(path)
+    if "mp4" not in p["format"].get("format_name", ""):   # not the extension, some files have a wrong one
+        return
+    def look(more):   # how long each stored packet lasts, by track and place in the file
+        rows = (l.split(",") for l in run([FF + "ffprobe", "-v", "error", *more, "-show_entries", "packet=stream_index,duration_time,pos,flags", "-of", "csv=p=0", u(path)], 1800).stdout.splitlines())
+        return {(int(x[0]), x[2]): float(x[1]) if x[1] != "N/A" else 0 for x in rows if "D" not in x[3]}
+    stored, played = together(look, (["-ignore_editlist", "1"], []))
+    for s in p["streams"]:
+        if s["codec_type"] in ("video", "audio") and sum(t for k, t in stored.items() if k[0] == s["index"] and k not in played) > 1:
+            raise Skip(f"a part of the {'picture' if s['codec_type'] == 'video' else 'sound'} is in the file but not played")
+
+
 def facts(path, p):
     """What a statistic wants to know about the original."""
     v = next((s for s in p["streams"] if s["codec_type"] == "video" and not s["disposition"].get("attached_pic")), {}); a = [s.get("codec_name") for s in p["streams"] if s["codec_type"] == "audio"]
