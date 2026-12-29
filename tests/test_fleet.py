@@ -1,7 +1,7 @@
 """Workers and publisher with a real Postgres: every single trouble on its own, then all at once. Encoding is faked. Usage: test_fleet.py DIR [seconds of chaos] [seed]
 ONLY=chaos runs just the last part, ONLY=REGEX just these cases, so that parts can run side by side in different folders.
 Needs psycopg, and AV1_REENCODE_PG with the folder of the Postgres programs. AV1_REENCODE_PGDATA puts the database somewhere else than DIR, when that is on NFS."""
-import hashlib, json, os, random, re, shutil, signal, socket, subprocess, sys, time
+import fcntl, hashlib, json, os, random, re, shutil, signal, socket, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT)
 import fleet, job, media as M, swap
@@ -468,7 +468,8 @@ def storage_error(n):
 def dry_run(n):
     F = Farm("dry", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); i, j = F.results(); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="ready"); c = F.go("publish"); check(n + ": counts an interrupted swap", c == 0 and "1 interrupted" in F.out, (c, F.out))
     F = Farm("dry2", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); i, j = F.results(); os.unlink(f"{F.st}/files/{i}"); c = F.go("publish"); check(n + ": one is not all right", c == 3 and "1 of 2" in F.out, (c, F.out)); c = F.go("publish", "--only", j); check(n + ": looks only at what the publisher would take", c == 0 and "1 of 1" in F.out, (c, F.out))
-    c = F.go("publish", "--only", j, "0" * 16 + "-" + "0" * 16); check(n + ": an approved one is missing", c == 3 and "1 of 2" in F.out, (c, F.out)); open(F.st + "/STOP", "w").write("x"); c = F.go("publish", "--only", j); check(n + ": stopped", c == 3, (c, F.out))
+    c = F.go("publish", "--only", j, "0" * 16 + "-" + "0" * 16); check(n + ": an approved one is missing", c == 3 and "1 of 2" in F.out, (c, F.out)); open(F.st + "/STOP", "w").write("x"); c = F.go("publish", "--only", j); check(n + ": stopped", c == 3, (c, F.out)); os.unlink(F.st + "/STOP")
+    F.sql(f"UPDATE files SET not_before = now() + interval '1 hour' WHERE id = '{j[:16]}'"); c = F.go("publish", "--only", j); check(n + ": has to wait", c == 3 and "0 of 1" in F.out, (c, F.out)); F.sql("UPDATE files SET not_before = now()"); open(f"{F.st}/files/{j}.swap", "w").close(); c = F.go("publish", "--only", j); check(n + ": an interrupted one is not looked at yet", c == 3 and "1 interrupted" in F.out and "0 of 1" in F.out, (c, F.out))
 
 @case
 def only_what_was_approved(n):
@@ -522,6 +523,19 @@ def somebody_accepts_a_file(n):
 def person_puts_the_staged_copy_back(n):
     F = Farm("back", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); p = f"{F.lib}/{A}"; os.unlink(p); c = F.go("publish", "--replace", "--once"); check(n + ": stops", c == 4 and F.good_copy(A), (c, F.err))
     shutil.copy(f"{F.st}/files/{F.videos()[0]}", p); os.utime(p, ns=(T0, T0)); F.go("resume"); c = F.go("publish", "--replace", "--once"); check(n, c == 0 and F.replaced(A) and F.state(A)[0] == "done" and not F.staged(), (c, F.err, F.staged()))
+
+@case
+def discard_without_a_note(n):
+    for i, (put, want) in enumerate((("other", 2), ("same", 0))):   # beside a .wmv that was replaced there may be an .mkv that has nothing to do with it
+        F = Farm(f"nonote{i}", {B: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); r = F.sql("SELECT id || '-' || token FROM files")[0][0]; new = f"{F.lib}/{B[:-3]}"; open(f"{F.st}/files/{r}.json", "w").write("{"); c = F.go("publish", "--replace", "--once")
+        if put == "other": os.unlink(new + "mp4"); open(new + "mkv", "wb").write(b"another video")
+        d = F.go("resume", "--discard", r); check(f"{n}: {put}", c == 4 and d == want and F.good_copy(B) == bool(want) and os.path.exists(F.st + "/STOP") == bool(want), (c, d, F.err))
+
+@case
+def resume_is_careful(n):
+    F = Farm("careful", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-marked"); r = F.sql("SELECT id || '-' || token FROM files")[0][0]; open(F.st + "/STOP", "w").write("x")
+    with open(F.st + "/publisher.lock", "a") as f: fcntl.flock(f, fcntl.LOCK_EX); c, d = F.go("resume"), F.go("resume", "--discard", r)
+    check(n + ": not while a publisher runs", c == d == 5 and os.path.exists(F.st + "/STOP") and F.good_copy(A), (c, d, F.err)); F.sql(f"UPDATE files SET state = 'ready', token = '{'0' * 16}'"); c = F.go("resume", "--discard", r); check(n + ": another try of the same video stays", c == 0 and not F.staged() and F.sql("SELECT state, token FROM files") == [["ready", "0" * 16]], (c, F.err, F.sql("SELECT state, token FROM files")))
 
 AWAY = "import errno\nk = []; job.PAUSE = .05\ndef away(p, code):\n k.append(1); raise OSError(code, 'x', p)\n"
 

@@ -34,7 +34,7 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 
 ## The first replacements
 
-`--only` takes the results that may be used, by the names of their videos in the staging folder. The publisher finishes or takes back what was interrupted, starts with nothing else, and then waits. A result is used once at most and a new try of the same video has another token, so the list means the same after every restart. Without `--replace` it says whether they could be swapped now. That reads every original and result completely, and ends with 3 if one of them cannot be swapped.
+`--only` takes the results that may be used, by the names of their videos in the staging folder (`ID-TOKEN`, without the `.1` that an interrupted swap adds). The publisher finishes or takes back what was interrupted, starts with nothing else, and then waits. A result is used once at most and a new try of the same video has another token, so the list means the same after every restart. Without `--replace` it says whether they could be swapped now. That reads every original and result completely, and ends with 3 if one of them cannot be swapped.
 
 ## Running all the time
 

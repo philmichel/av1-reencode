@@ -679,7 +679,11 @@ class Publisher:
         if not x.replace:
             R = self.ready(); bad = 0; open_ = sum(F.marked(*q) for q in F.all()); n = max(len(R), len(set(x.only))); stopped = os.path.exists(F.stop)
             for f in R:
-                other = not F.marked(f["id"], f["token"]) and again(self.look, f)[1]; bad += bool(other); say(f["id"], f"would become {' '.join(other[:2])}" if other else "would replace")
+                if F.marked(f["id"], f["token"]):
+                    other = ("ready", "an interrupted swap has to be finished first")
+                else:
+                    other = again(self.look, f)[1] or f["not_before"].timestamp() > time.time() and ("ready", "a try went wrong a short time ago")
+                bad += bool(other); say(f["id"], f"would become {' '.join(other[:2])}" if other else "would replace")
             print(f"{open_} interrupted swaps would be finished first\n{len(R) - bad} of {n} could be swapped now, nothing was changed" + (f"\n{n - len(R)} are not waiting to be swapped" if n > len(R) else "") + ("\nThe publisher has stopped, see resume" if stopped else "")); return 3 if stopped or len(R) - bad < n else 0
         with open(os.path.join(F.root, "publisher.lock"), "a") as lock:   # holds as long as this process lives, also without the database
             try:
@@ -738,17 +742,33 @@ class Publisher:
 
 def resume(x):
     F = Folder(x.staging, x.library); farm = F.farm(); db = DB(); db(lambda c: setup(c, farm))
-    if x.discard:
-        i, t = x.discard.split("-"); r = F.note(i, t)
-        if not os.path.exists(F.stop) or not F.marked(i, t):
-            print("the publisher has not stopped, or not because of this one", file=sys.stderr); return 2
-        p = F.path(i); there = [swap.fresh(q) for q in {p, *(M.final_name(p, k) for k in ([r["target"]] if r else ("mp4", "mkv")))}] if os.path.isdir(os.path.dirname(p)) and F.inside(p) else []
-        if not any(q and stat.S_ISREG(q.st_mode) and q.st_size for q in there):
-            print("the library does not have this video, so the staged copy may be the last one. Put a copy of it back first", file=sys.stderr); return 2
-        db(lambda c: move(c, i, "skipped", "settled by hand", token=None)); F.forget(i, t)
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(F.stop)
+    with open(os.path.join(F.root, "publisher.lock"), "a") as lock:   # nobody may start or stop meanwhile
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("a publisher is running, so it has not stopped", file=sys.stderr); return 5
+        if x.discard:
+            i, t = x.discard.split("-")
+            if not os.path.exists(F.stop) or not F.marked(i, t):
+                print("the publisher has not stopped, or not because of this one", file=sys.stderr); return 2
+            if not in_library(F, i, t):
+                print("the library does not have this video, so the staged copy may be the last one. Put a copy of it back first", file=sys.stderr); return 2
+            db(lambda c: c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s FOR UPDATE", (i, t)).fetchone() and move(c, i, "skipped", "settled by hand", token=None)); F.forget(i, t)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(F.stop)
     return 0
+
+
+def in_library(F, i, t):
+    """Whether the library has any file for this video, the original, the new one or what a person put there."""
+    p, r, video = F.path(i), F.note(i, t), F.video(i, t)
+    if not os.path.isdir(os.path.dirname(p)) or not F.inside(p):
+        return False
+    def there(q):
+        s = swap.fresh(q); return s is not None and stat.S_ISREG(s.st_mode) and s.st_size > 0
+    if there(p) or r and there(M.final_name(p, r["target"])):
+        return True
+    return bool(not r and video) and any(there(q) and swap.sha256(q, drop_cache=True) == swap.sha256(video, drop_cache=True) for q in (M.final_name(p, k) for k in ("mp4", "mkv")))   # without the note a file with a similar name may be any other video
 
 
 # ---------------------------------------------------------------- the rest
