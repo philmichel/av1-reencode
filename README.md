@@ -129,7 +129,7 @@ MP4 keeps its name. Older containers become `.mp4`. MKV becomes `.mp4` when ever
 
 ## Quality
 
-SVT-AV1 4.3.1 inside ffmpeg 9.1, preset 4, tune 0, 10 bit. The highest CRF up to 30 whose test scenes reach SSIMULACRA2 72 on average, with no scene below 66. The new file has to be at least 30 % smaller. Sound is copied when the container can hold it, otherwise converted to AAC.
+SVT-AV1 4.3.1 inside ffmpeg 9.1, preset 4, tune 0, 10 bit. The highest CRF up to 30 whose test scenes reach SSIMULACRA2 70 on average, with no scene below 66. The new file has to be at least 30 % smaller. Sound is copied when the container can hold it, otherwise converted to AAC.
 
 ## Checks on the finished file
 

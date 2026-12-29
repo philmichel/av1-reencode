@@ -49,7 +49,7 @@ class Watch:
 
 @dataclasses.dataclass
 class Rules:
-    score: float = 72      # average SSIMULACRA2
+    score: float = 70      # average SSIMULACRA2
     score_min: float = 66  # worst sample
     saving: float = 0.30
     crf_max: int = 30

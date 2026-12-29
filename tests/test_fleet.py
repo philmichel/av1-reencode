@@ -310,8 +310,12 @@ def tables_of_another_version(n):
 
 @case
 def note_that_does_not_fit(n):
-    for i, (c, want) in enumerate(((dict(rules=job.RULES_FROM - 1), "failed"), (dict(preset=6), "failed"), (dict(crf=None), "failed"), (dict(old_bytes=10 ** 12), "queued"), (dict(new_bytes=5), "queued"), (dict(token="x"), "queued"), (dict(id="x"), "queued"))):
+    for i, (c, want) in enumerate(((dict(rules=job.RULES_FROM - 1), "failed"), (dict(preset=6), "failed"), (dict(score=job.Rules.score - .1), "failed"), (dict(score_low=job.Rules.score_min - .1), "failed"), (dict(crf=None), "failed"), (dict(old_bytes=10 ** 12), "queued"), (dict(new_bytes=5), "queued"), (dict(token="x"), "queued"), (dict(id="x"), "queued"))):
         F = Farm(f"unfit{i}", {A: "GOOD"}); F.go("work", "--once"); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]; r = dict(json.load(open(j)), **c); open(j, "w").write(json.dumps(r)); e = F.go("publish", "--replace", "--once"); check(f"{n} {c}", e == 0 and F.tree()[A][0] == F.files[A] and F.state(A)[0] == want and F.sql("SELECT count(*) FROM published") == [["0"]], (e, F.state(A), F.err))
+
+@case
+def note_that_just_fits(n):
+    F = Farm("fits", {A: "GOOD"}); F.go("work", "--once"); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]; r = dict(json.load(open(j)), rules=job.RULES_FROM, score=job.Rules.score, score_low=job.Rules.score_min); open(j, "w").write(json.dumps(r)); e = F.go("publish", "--replace", "--once"); check(n, e == 0 and F.state(A)[0] == "done" and F.sql("SELECT count(*) FROM published") == [["1"]], (e, F.state(A), F.err))
 
 @case
 def original_with_a_part_that_is_not_played(n):
