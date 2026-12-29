@@ -9,7 +9,8 @@ fleet.py scan    --library /library --staging /staging                          
 fleet.py work    --library /library --staging /staging --work /local/scratch    # any number of these, the library can be mounted read-only
 fleet.py publish --library /library --staging /staging                          # say what could be swapped, change nothing
 fleet.py publish --library /library --staging /staging --replace                # exactly one of these
-fleet.py resume  --library /library --staging /staging [ID]
+fleet.py publish --library /library --staging /staging --replace --only ID-TOKEN...    # nothing but these results
+fleet.py resume  --library /library --staging /staging [--discard ID-TOKEN]
 fleet.py requeue STATE [REASON] [--old-rules]                                   # look at skipped, failed or error files again
 fleet.py requeue ready --old-rules                                              # make finished videos again that do not meet the rules any more
 fleet.py status
@@ -26,10 +27,14 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 - The publisher reads the original and the result once more and compares both, content and size, with what the worker saw. It checks that the note next to the result belongs to it and that the result meets the rules: scores, saving, encoder preset, and rules not older than `RULES_FROM` in `job.py`.
 - Right before it goes near the library it puts a mark next to the staged copy. A marked copy is only deleted once the library was seen to hold the original or the checked new file, read back from its final place without anybody touching it meanwhile. This rule never asks the database, so an old or empty database cannot make it throw away the last good copy.
 - When a swap was interrupted and the original is still in place, the staged copy first gets a new name. A publisher that was cut off right before its swap cannot start with it any more. Then the publisher looks at the original once more, because the other one may have finished just before that.
-- The publisher stops when the library holds neither of the two, when the note next to a marked copy is missing or damaged, when the date of a folder cannot be put back, or when the storage reports an error. It keeps the staged copy, writes the reason to `STOP` in the staging folder and does nothing more until somebody ran `resume`. An error that went away at the next try counts too, but the swap is brought to a clean end first, so that no file stays hidden. `resume ID` says that this file is fine as it is now.
+- The publisher stops when the library holds neither of the two, when the note next to a marked copy is missing or damaged, when the date of a folder cannot be put back, or when the storage reports an error. It keeps the staged copy, writes the reason to `STOP` in the staging folder and does nothing more until somebody ran `resume`. An error that went away at the next try counts too, but the swap is brought to a clean end first, so that no file stays hidden. `resume --discard ID-TOKEN` says that the library is fine as it is now and deletes the staged copy. It refuses that while the library has no such file, because the staged copy may be the last one then: put a copy of it back first.
 - A video may be moved, deleted or exchanged at any time, also while a worker or the publisher reads it. That ends as "the file is gone" or as a changed file and stops nobody. Only when it happens while exactly this video is being swapped, the publisher finds neither of the two and stops as described above.
 - The staging folder belongs to one library and one database. With any other it refuses to work, and it never follows a link out of the library.
 - The database holds ids, sizes, scores and reasons, but no file names. Those are only in the staging folder.
+
+## The first replacements
+
+`--only` takes the results that may be used, by the names of their videos in the staging folder (`ID-TOKEN`, without the `.1` that an interrupted swap adds). The publisher finishes or takes back what was interrupted, starts with nothing else, and then waits. A result is used once at most and a new try of the same video has another token, so the list means the same after every restart. Without `--replace` it says whether they could be swapped now. That reads every original and result completely, and ends with 3 if one of them cannot be swapped.
 
 ## Running all the time
 
