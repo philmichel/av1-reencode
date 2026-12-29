@@ -73,6 +73,7 @@ Raise these numbers when they apply:
 | Limits are constants, not options | They were measured for one kind of library, one encoder and one preset. Worker and publisher have to agree on them. Another kind of library needs its own viewing test and then a second named set in `Rules` |
 | Postgres for the queue | Several machines share it |
 | One publisher | Only one place writes to the library |
+| `--only` with a list, no number of files as a limit for the publisher | A pod is started again after it ended, and would begin to count anew. A list of tokens means the same every time |
 | 24 hours without a write, by ctime | A download can set the visible date to anything |
 
 ### Where the limits come from
@@ -101,6 +102,7 @@ SSIMULACRA2 is known to be too generous in dark scenes. Material with many of th
 
 ## Traps
 
+- The ending of a file does not say how it is written: `.m4v` is an MP4, and there is `.MP4`. The `target` in a note is the container, `mp4` or `mkv`. Up to 0.8.0 it was the ending, `Folder.note()` still reads that.
 - **SVT-AV1 can write 10-bit files that no decoder accepts** (upstream issue 3585, after 4.1.0). Seen with 4.3.1 at preset 6, not at preset 4. `verify()` decodes every finished file completely, that step must stay.
 - **A browser cannot keep two videos on the same frame.** The page for comparing gets both versions as one video, one above the other, and copies each picture before it draws from it. The number of the frame is in the picture itself, because the clock of a video element can be one frame off. Clips need a constant frame rate, otherwise the last frame has no length and players leave it out. Old formats (AVI, MPEG, WMV) do not jump to the exact frame, so there it starts 10 seconds earlier and picks the frame by its time.
 - **How good a picture gets depends on its place in the encoder's group of pictures**, by up to 8 points of SSIMULACRA2. A short encode only says the same as the whole one if it starts with a key frame of the whole one (every 5 seconds, `media.group()`) and goes on for 96 pictures after the last one that is compared (64 were not always enough). Then both are the same, bit for bit. That was measured once with SVT-AV1 4.3.1, by the hashes of the decoded pictures. `test_watch.py` checks that the scores agree for an H.264 video, and for an AVI by the hashes of the decoded pictures that every scene starts with the right one. For videos under 80 seconds and files with missing time stamps there is no second set, as nobody knows in advance which pictures it would be. The first set of scenes starts anywhere and is only a guess. AVI and VC-1 only store when a picture is decoded, one picture too early with B-frames, so the search takes the times of the shown pictures from `media.scan()`. MPEG program streams cannot be entered exactly everywhere (up to 6 pictures off), there the search can be a point or two away from the final check, which decides.
@@ -194,14 +196,14 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 
 Workers and pages are in use. The publisher is complete and tested, but has not replaced anything yet.
 
-1. **The publisher**, first with a small `--limit`.
+1. **The publisher**, first on copies on the real storage, then with a few results in `--only`.
 
 For a deployment:
 
 - Workers: library mounted read-only, staging folder writable, scratch space of three times the largest file on a local disk, 10 GB of memory. Any number of them.
 - Publisher: a StatefulSet with one replica that runs as the owner of the files.
 - The staging folder can be a file system of its own, the publisher copies out of it. It has to support `flock` and stay out of the scanned library.
-- Before the first `--replace`: check that a ZFS dataset does not have `sync=disabled` and that an NFS export is not `async`. Start with a small `--limit` and look at the results.
+- Before the first `--replace`: check that a ZFS dataset does not have `sync=disabled` and that an NFS export is not `async`. Start with a few results in `--only` and look at them.
 - A media index that watches the library needs a rescan after replacements, and must not clean up missing files in between.
 
 ## Style

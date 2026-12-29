@@ -3,7 +3,7 @@
 scan      list the library and fill the queue. Repeat it every few hours: it finds new, changed, renamed and removed files
 work      take a file, encode and check it, put the result into the staging folder. Needs the library read-only
 publish   the only one that writes to the library: looks at original and result once more, swaps them, and keeps the staged copy until the new file was read back from its final place
-resume    go on after the publisher stopped by itself. With an id: this file is fine as it is now, forget its result
+resume    go on after the publisher stopped by itself. With --discard ID-TOKEN: this file is fine as it is now, delete the staged copy
 status    what is done, what is open
 requeue   put skipped or failed files back into the queue
 
@@ -23,6 +23,7 @@ TRIES = 3
 LOCK = 0x617631
 NODE = os.environ.get("NODE_NAME") or socket.gethostname()
 HELD = ("ready", "publishing", "attention")             # states with a staged file
+KIND = {"mp4": "mp4", "m4v": "mp4", "mkv": "mkv"}       # endings of the finished files, and what is in them
 LAYOUT = 3   # of the tables. A change needs a new number and a step in STEPS
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
@@ -242,7 +243,9 @@ class Folder:
                 r = json.load(f)
         except (FileNotFoundError, ValueError):
             return None
-        good = isinstance(r, dict) and (r.get("id"), r.get("token")) == (ident, token) and r.get("target") in ("mp4", "mkv") and all(re.fullmatch("[0-9a-f]{64}", str(r.get(k))) for k in ("sha_old", "sha_new"))
+        if isinstance(r, dict):   # up to 0.8.0 it was the ending of the file, so also m4v or MP4
+            r["target"] = KIND.get(str(r.get("target")).lower())
+        good = isinstance(r, dict) and (r.get("id"), r.get("token")) == (ident, token) and r["target"] and all(re.fullmatch("[0-9a-f]{64}", str(r.get(k))) for k in ("sha_old", "sha_new"))
         return r if good and all(type(r.get(k, 0)) is int for k in ("old_bytes", "new_bytes", "placed")) and min(r.get("old_bytes", 0), r.get("new_bytes", 0)) > 0 else None
 
     def record(self, r):
@@ -446,7 +449,7 @@ def work(x):
                 raise M.Skip("a link leads out of the library")
             if rest := unsettled(path, x.settle):
                 raise Later(rest)
-            result = job.process(path, x.work, rules, lambda m: say(ident, m, path), keep=staged, watch=watch); result["target"] = os.path.splitext(result.pop("final"))[1][1:]; state = "ready"
+            result = job.process(path, x.work, rules, lambda m: say(ident, m, path), keep=staged, watch=watch); result["target"] = KIND[os.path.splitext(result.pop("final"))[1][1:].lower()]; state = "ready"
             result = dict(watch.facts, **result, times=watch.times, node=NODE); note = json.dumps(dict(result, id=ident, token=token, name=F.names[ident])); job.patient(lambda: save(staged + ".json", note), lambda m: say(ident, m, path))
         except Later as e:
             state, reason, wait, more = "queued", YOUNG, e.args[0], dict(tries=f["tries"] - 1)
@@ -615,7 +618,7 @@ class Publisher:
         """A marked video: what happened is decided by what the library holds now, not by what the database or anybody else remembers."""
         r = self.F.note(i, t); note = self.notes.pop(i, None)
         if r is None and self.F.video(i, t):
-            raise Stop(f"{i}: the note next to the staged copy is missing or damaged, the copy is kept")
+            raise Stop(f"{i}-{t}: the note next to the staged copy is missing or damaged, the copy is kept")
         if r is None:   # the video goes first and the mark last, so this one was already settled
             return self.F.forget(i, t)
         path, final = self.paths(i, r); d = os.path.dirname(path)
@@ -630,12 +633,12 @@ class Publisher:
                 self.F.mounted()
             if new and not old:
                 if there["size"] != r["new_bytes"]:
-                    raise Stop(f"{i}: the note next to the staged copy is damaged, the copy is kept")
+                    raise Stop(f"{i}-{t}: the note next to the staged copy is damaged, the copy is kept")
                 r = dict(r, published=round(time.time())); self.F.record(r); swap._step("fleet-recorded")
                 return self.end(f, "done", note, token=t, result=r, size=r["new_bytes"], here=True, mtime_ns=there["mtime_ns"], ino=number(there["ino"]))
             if new or not old:
                 self.end(f, "attention", "neither the original nor the checked file is in its place, the staged copy is kept", token=t, result=r)
-                raise Stop(f"{i} needs a look")
+                raise Stop(f"{i}-{t} needs a look")
             if video and not renamed:   # from here on nobody can start with it who was cut off before
                 os.rename(video, f"{b}.{n}"); swap._sync_dir(self.F.files); swap._step("fleet-taken-back"); r = dict(r, placed=n); save(b + ".json", json.dumps(r))
             renamed = True
@@ -667,13 +670,17 @@ class Publisher:
     def rows(self, where, *a):
         return self.db(lambda c: c.execute(f"SELECT * FROM files WHERE {where}", a).fetchall())
 
+    def ready(self, now=False):
+        """What may be swapped, the oldest first. With --only nothing but these results. now: only the next one."""
+        return self.rows(f"state = 'ready' AND (%s::text[] = '{{}}' OR id || '-' || token = ANY(%s)) {'AND not_before <= now()' * now} ORDER BY changed {'LIMIT 1' * now}", self.x.only, self.x.only)
+
     def run(self):
         x, F = self.x, self.F; farm = F.farm(); self.db(lambda c: setup(c, farm, change=x.replace))
         if not x.replace:
-            R = self.rows("state = 'ready' ORDER BY changed"); bad = 0; open_ = sum(F.marked(*q) for q in F.all())
+            R = self.ready(); bad = 0; open_ = sum(F.marked(*q) for q in F.all()); n = max(len(R), len(set(x.only))); stopped = os.path.exists(F.stop)
             for f in R:
                 other = not F.marked(f["id"], f["token"]) and again(self.look, f)[1]; bad += bool(other); say(f["id"], f"would become {' '.join(other[:2])}" if other else "would replace")
-            print(f"{open_} interrupted swaps would be finished first\n{len(R) - bad} of {len(R)} could be swapped now, nothing was changed" + ("\nThe publisher has stopped, see resume" if os.path.exists(F.stop) else "")); return 0
+            print(f"{open_} interrupted swaps would be finished first\n{len(R) - bad} of {n} could be swapped now, nothing was changed" + (f"\n{n - len(R)} are not waiting to be swapped" if n > len(R) else "") + ("\nThe publisher has stopped, see resume" if stopped else "")); return 3 if stopped or len(R) - bad < n else 0
         with open(os.path.join(F.root, "publisher.lock"), "a") as lock:   # holds as long as this process lives, also without the database
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); ok = self.db(lambda c: c.execute("SELECT pg_try_advisory_lock(%s) AS ok", (LOCK,)).fetchone()["ok"])
@@ -696,7 +703,7 @@ class Publisher:
                 print("stopped, nothing more is published until somebody has looked and runs resume:", clean(str(e) if isinstance(e, Stop) else swap._why(e), F.library), file=sys.stderr); return 4
 
     def loop(self):
-        me = f"{socket.gethostname()}-{os.getpid()}"; x, F = self.x, self.F; self.journal = swap.Journal(os.path.join(F.root, "journal")); tidied = recovered = 0; placed = sum(F.marked(*q) for q in F.all())
+        me = f"{socket.gethostname()}-{os.getpid()}"; x, F = self.x, self.F; self.journal = swap.Journal(os.path.join(F.root, "journal")); tidied = recovered = 0
         R = F.records(); known = {q["token"] for q in self.db(lambda c: c.execute("SELECT token FROM published").fetchall())}
         self.db(lambda c: [add(c, r) for t, r in R.items() if t not in known])   # after the database was lost
         for f in self.rows("state = 'publishing'"):
@@ -721,20 +728,24 @@ class Publisher:
                     self.conclude(i, t)
             if time.time() - tidied > 3600 or x.once:
                 self.tidy(); tidied = time.time()
-            full = x.limit and placed >= x.limit; f = None if full else next(iter(self.rows("state = 'ready' AND not_before <= now() ORDER BY changed LIMIT 1")), None)
+            f = next(iter(self.ready(now=True)), None)
             if f is None:
-                if x.once or full:
+                if x.once:
                     return 0
                 time.sleep(x.pause); continue
-            self.place(f); placed += 1
+            self.place(f)
 
 
 def resume(x):
     F = Folder(x.staging, x.library); farm = F.farm(); db = DB(); db(lambda c: setup(c, farm))
-    if x.id:
-        for i, t in F.all():
-            if i == x.id and F.marked(i, t):
-                db(lambda c: move(c, i, "skipped", "settled by hand", token=None)); F.forget(i, t)
+    if x.discard:
+        i, t = x.discard.split("-"); r = F.note(i, t)
+        if not os.path.exists(F.stop) or not F.marked(i, t):
+            print("the publisher has not stopped, or not because of this one", file=sys.stderr); return 2
+        p = F.path(i); there = [swap.fresh(q) for q in {p, *(M.final_name(p, k) for k in ([r["target"]] if r else ("mp4", "mkv")))}] if os.path.isdir(os.path.dirname(p)) and F.inside(p) else []
+        if not any(q and stat.S_ISREG(q.st_mode) and q.st_size for q in there):
+            print("the library does not have this video, so the staged copy may be the last one. Put a copy of it back first", file=sys.stderr); return 2
+        db(lambda c: move(c, i, "skipped", "settled by hand", token=None)); F.forget(i, t)
     with contextlib.suppress(FileNotFoundError):
         os.unlink(F.stop)
     return 0
@@ -774,6 +785,12 @@ def requeue(x):
     print(DB()(q), "files"); return 0
 
 
+def token_of(s):
+    if not re.fullmatch("[0-9a-f]{16}-[0-9a-f]{16}", s):
+        raise argparse.ArgumentTypeError("an id and a token are needed, like in the names of the staged videos")
+    return s
+
+
 def main():
     A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); S = A.add_subparsers(dest="do", required=True)
     P = {k: S.add_parser(k) for k in ("scan", "work", "publish", "resume", "status", "requeue")}
@@ -782,11 +799,13 @@ def main():
     for k in ("scan", "work"):
         P[k].add_argument("--min-size", type=int, default=job.Rules.min_size)
     for k in ("work", "publish"):
-        P[k].add_argument("--once", action="store_true", help="stop when nothing is left to do"); P[k].add_argument("--limit", type=int, default=0, help="stop after this many files"); P[k].add_argument("--pause", type=float, default=30)
+        P[k].add_argument("--once", action="store_true", help="stop when nothing is left to do"); P[k].add_argument("--pause", type=float, default=30)
+    P["work"].add_argument("--limit", type=int, default=0, help="stop after this many files")
     P["work"].add_argument("--work", required=True, help="scratch folder on a local disk"); P["work"].add_argument("--simple", action="store_true", help="only plain MP4 files with H.264 and one AAC track")
     P["work"].add_argument("--max-staged", type=float, default=500, help="GB of results that may wait for the publisher")
     P["publish"].add_argument("--replace", action="store_true", help="really replace originals, without this it only says what it would do")
-    P["resume"].add_argument("id", nargs="?")
+    P["publish"].add_argument("--only", type=token_of, nargs="+", default=[], metavar="ID-TOKEN", help="replace nothing but these results")
+    P["resume"].add_argument("--discard", type=token_of, metavar="ID-TOKEN", help="the library is fine as it is now, delete the staged copy")
     P["requeue"].add_argument("state"); P["requeue"].add_argument("reason", nargs="?", default="%", help="SQL LIKE pattern"); P["requeue"].add_argument("--old-rules", action="store_true", help="only files that older rules decided about")
     for k in ("scan", "work", "publish"):
         P[k].add_argument("--settle", type=float, default=24, help="hours nobody may have touched a file before anything happens to it")
