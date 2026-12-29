@@ -3,7 +3,7 @@ import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, ma
 from fractions import Fraction
 import media as M, swap
 
-RULES = 3   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
+RULES = 4   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
 RULES_FROM = 3   # the publisher still takes results that were made by these rules
 
 
@@ -412,7 +412,8 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
     need(not r.stderr.strip(), "playback errors: " + r.stderr); need(len(shown(crc)[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
     saved = 1 - os.path.getsize(out) / os.path.getsize(src)
-    need(saved >= rules.saving, f"saves only {saved:.0%}")
+    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
+        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     groups = final_pictures(t, frames); pick = sum(groups, [])
     watch.step("compare", frames); compare(src, out, v, work, frames, watch.flags()); watch.step("score")
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
@@ -496,7 +497,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
             sha = copy_hashed(path, src)
             if swap.identity(path) != ident or os.path.getsize(src) != ident["size"]:
                 raise M.Skip("changed while it was being read")
-        watch.step("check"); t = M.timing(src, v); watch.facts["video_bytes"] = t["video_bytes"]; watch.step("check", t["packets"])
+        watch.step("check"); M.all_played(src, p); t = M.timing(src, v); watch.facts["video_bytes"] = t["video_bytes"]; watch.step("check", t["packets"])
         if src.endswith(".mkv") and M.linked_chapters(src):
             raise M.Skip("linked or ordered chapters")
         t["times"] = M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)   # AVI and VC-1 only store when a frame is decoded, and it is shown later
