@@ -129,7 +129,7 @@ function pause() { if (!clip) return; playing = false; clip.el.pause(); buttons(
 /* paused: the very same frame of both files again, this time without any loss */
 function still(f) {
   if (!stills.has(f)) {
-    const p = (async () => { const r = await fetch("api/still?v=" + cur.v + "&k=" + f); if (!r.ok) throw new Error("this frame cannot be shown"); return createImageBitmap(await r.blob()); })();
+    const v = cur.v, p = (async () => { const r = await fetch("api/still?v=" + v + "&k=" + f); if (!r.ok) throw new Error("this frame cannot be shown"); if (cur.v === v) known.set(f, +r.headers.get("Frame-Time")); return createImageBitmap(await r.blob()); })();
     p.catch(() => stills.delete(f)); stills.set(f, p); if (stills.size > 12) { const [a, b] = stills.entries().next().value; stills.delete(a); b.then(x => { if (!src || src.img !== x) x.close(); }, () => {}); }
   }
   return stills.get(f);
@@ -156,8 +156,8 @@ function draw() {
   if (see.mode === "wipe") { G.save(); G.beginPath(); G.rect(b.line, 0, w, h); G.clip(); half(1); G.restore(); G.fillStyle = "#fff"; G.fillRect(Math.round(b.line) - R / 2, Math.max(0, b.y), R, Math.min(h, b.dh)); }
   $("ta").style.visibility = see.mode === "b" ? "hidden" : ""; $("tb").style.visibility = see.mode === "a" ? "hidden" : "";
 }
-let known = {};   /* the frame that was asked for last while pulling */
-const when = f => clip.m.times[f - clip.m.first] ?? (known.k === f ? known.t : f / clip.m.fps);   /* seconds in the original */
+const known = new Map();   /* the times of frames outside of the clip, they came with the still pictures */
+const when = f => clip.m.times[f - clip.m.first] ?? known.get(f) ?? f / clip.m.fps;   /* seconds in the original */
 function where() {
   if (!clip) return; const m = clip.m; at(when(k)); $("have").style.left = 100 * when(m.first) / m.length + "%"; $("have").style.width = 100 * (when(m.first + m.frames - 1) - when(m.first)) / m.length + "%";
   $("now").textContent = clock(when(k)) + " of " + clock(m.length) + " · frame " + k + (playing ? "" : src && src.exact && src.k === k ? " · exact" : " · loading");
@@ -197,9 +197,9 @@ function show() {
   }));
 }
 function choose(v, t) {
-  letgo(); turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); $("text").value = ""; draw(); show(); buttons();
+  letgo(); turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); known.clear(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); $("text").value = ""; draw(); show(); buttons();
   history.replaceState(null, "", "#" + v.v + (t >= 0 ? "@" + exactly(t) : "")); marks(); lay(); at(0);
-  place = -1; if (t >= 0 || !cur.places.length) go({ t: Math.min(t || 0, v.duration) }, true); else jump(0);
+  place = -1; if (t >= 0 || !cur.places.length) go({ t: t || 0 }, true); else jump(0);
 }
 async function verdict(good, note) {
   if (!cur || saving) return; if (!src) { say("Wait for the picture first"); return; } const v = cur; saving = true;   /* a second press must not land on the next video */
@@ -240,10 +240,10 @@ const point = e => { const r = $("time").getBoundingClientRect(); return Math.ma
 $("time").onpointerdown = e => { if (!clip || e.button || e.target.closest(".mark")) return; scrub = { was: playing, late: 0, id: e.pointerId, t: 0 }; turn++; playing = false; clip.el.pause(); buttons(); $("time").classList.add("drag"); $("time").setPointerCapture(e.pointerId); $("time").onpointermove(e); };
 $("time").onpointermove = e => {
   if (!cur) return; if (!scrub) { tip(e.target.closest(".mark") ? cur.places.find(p => p.shown[0] === e.target).t : point(e)); return; }
-  const t = scrub.t = point(e), me = turn; tip(t); at(t); clearTimeout(scrub.late); scrub.late = setTimeout(async () => { try { const x = await api("api/at?v=" + cur.v + "&t=" + t); if (me === turn && scrub && scrub.t === t) { known = x; k = x.k; exact(k, me); } } catch (e) { if (me === turn) say(e.message); } }, 200);   /* resting for a moment shows the picture there */
+  const t = scrub.t = point(e), me = ++turn; tip(t); at(t); clearTimeout(scrub.late); scrub.late = setTimeout(async () => { try { const x = await api("api/at?v=" + cur.v + "&t=" + t); if (me === turn) { known.set(x.k, x.t); k = x.k; exact(k, me); } } catch (e) { if (me === turn) say(e.message); } }, 200);   /* resting for a moment shows the picture there */
 };
 function letgo() { const x = scrub; if (!x) return; scrub = null; clearTimeout(x.late); $("time").classList.remove("drag"); if ($("time").hasPointerCapture(x.id)) $("time").releasePointerCapture(x.id); return x; }
-$("time").onpointerup = $("time").onpointercancel = () => { const x = letgo(); if (x && clip) go({ t: x.t }, x.was); };
+$("time").onpointerup = e => { const x = letgo(); if (x && clip) go({ t: point(e) }, x.was); }; $("time").onpointercancel = () => { const x = letgo(); if (x && clip) go({ t: x.t }, x.was); };
 new ResizeObserver(lay).observe($("time"));
 /* 12:34, 1:02:03 or 754 as seconds */
 const seconds = x => /^\d+(:\d{1,2}){0,2}([.,]\d+)?$/.test(x) ? x.replace(",", ".").split(":").reduce((a, b) => a * 60 + +b, 0) : NaN;

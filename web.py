@@ -376,12 +376,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/at":
             return self.answer(200, S.at(q.get("v", ""), float(q.get("t", 0))))
         if u.path == "/api/still":
-            return self.file(S.still(q.get("v", ""), int(q.get("k", -1))), "image/png")
+            k = int(q.get("k", -1)); return self.file(S.still(q.get("v", ""), k), "image/png", Frame_Time=f"{S.pair(q['v']).times[k]:.3f}")
         if m := re.fullmatch(r"/media/([0-9a-f]{24}\.mp4)", u.path):
             return self.file(m[1], "video/mp4")
         self.answer(404, dict(error="nothing here"))
 
-    def file(self, name, kind):
+    def file(self, name, kind, **more):
         try:
             f = open(os.path.join(self.site.cache.d, name), "rb")
         except FileNotFoundError:
@@ -399,6 +399,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(b - a + 1)); self.send_header("Accept-Ranges", "bytes"); self.send_header("Cache-Control", "private, max-age=3600"); self.send_header("X-Content-Type-Options", "nosniff")
             if code == 206:
                 self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            for k, v in more.items():
+                self.send_header(k.replace("_", "-"), v)
             self.end_headers()
             if self.command == "HEAD":
                 return
