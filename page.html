@@ -17,7 +17,7 @@ aside a { display: block; padding: 10px 14px 0; color: var(--dim); } aside h1 { 
 #list b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #list span { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .good { color: var(--good) !important; } .bad { color: var(--bad) !important; }
-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+main { display: grid; grid-template-rows: minmax(120px, 1fr) auto; min-width: 0; min-height: 0; overflow-y: auto; }
 #stage { position: relative; min-height: 0; overflow: hidden; background: #0c0c0c; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: ew-resize; }
 .tag { position: absolute; top: 10px; padding: 2px 9px; border-radius: 4px; background: #000a; pointer-events: none; }
@@ -48,7 +48,7 @@ kbd { font: 11px system-ui, sans-serif; color: var(--dim); margin-left: 5px; } b
 <main>
   <div id="stage"><canvas id="c"></canvas><div class="tag" id="ta"></div><div class="tag" id="tb"></div><div id="msg" role="status"></div></div>
   <footer>
-    <div id="time" role="slider" aria-label="Place in the video" aria-valuemin="0"><div id="track"><i id="have"></i></div><div id="pos"></div><div id="tip"></div></div>
+    <div id="time" aria-hidden="true"><div id="track"><i id="have"></i></div><div id="pos"></div><div id="tip"></div></div>
     <div class="row"><button id="weak">Next weak place<kbd>N</kbd></button><div id="places"></div></div>
     <div class="row"><button id="start" title="Play the whole video from its beginning">From the start<kbd>S</kbd></button><button id="play">Play<kbd>Space</kbd></button><button id="back" title="One frame back, with Shift 2 seconds">◀<kbd>←</kbd></button><button id="fwd" title="One frame on, with Shift 2 seconds">▶<kbd>→</kbd></button><form id="goto"><input id="to" placeholder="Go to 12:34" autocomplete="off" aria-label="Go to a time, for example 12:34" title="Go to a time, for example 12:34 or 1:02:03. Key: T"></form><span id="now"></span><span class="gap"></span><button id="wipe">Wipe<kbd>W</kbd></button><button id="sa">Original<kbd>1</kbd></button><button id="sb">New<kbd>2</kbd></button><button id="flip">Switch<kbd>X</kbd></button></div>
     <div class="row"><button id="zoom">Fit<kbd>Z</kbd></button><button id="loop">Loop<kbd>L</kbd></button><button id="sound">Sound off<kbd>M</kbd></button><button id="blind" title="Do not show which one is the original">Blind<kbd>B</kbd></button><button id="link" title="Copy a link to this video that starts at the current time">Copy link<kbd>C</kbd></button><button id="full">Full screen<kbd>F</kbd></button><span class="gap"></span><button id="good">Looks good<kbd>G</kbd></button><button id="bad">Not good<kbd>H</kbd></button></div>
@@ -68,6 +68,7 @@ async function api(path, body) {
 }
 const say = t => { $("msg").textContent = t || ""; };
 const clock = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") : m) + ":" + (s % 60).toFixed(1).padStart(4, "0"); };
+const exactly = t => { const x = Math.round(t * 1000); return Math.floor(x / 60000) + ":" + (x % 60000 / 1000).toFixed(3).padStart(6, "0"); };   /* a tenth of a second would be another frame */
 const size = b => (b / 1e9).toFixed(b < 1e10 ? 2 : 1) + " GB";
 
 /* ---- one clip has both versions in every picture, so nothing here can bring them apart ---- */
@@ -92,7 +93,7 @@ function take(c) {
 function follow(c) { c.el.requestVideoFrameCallback(() => { if (clip === c && playing) { take(c); follow(c); } }); }
 
 async function go(q, start) {
-  const me = ++turn; if (clip) clip.el.pause(); playing = false; buttons(); say("Preparing …");
+  letgo(); const me = ++turn; if (clip) clip.el.pause(); playing = false; buttons(); say("Preparing …");
   try {
     let c = null; const f = q.k; for (const x of [clip, next]) if (x && f !== undefined && f >= x.m.first && f < x.m.first + x.m.frames) c = x;
     if (!c) c = await load(f !== undefined ? "k=" + f : "t=" + q.t);
@@ -101,6 +102,7 @@ async function go(q, start) {
     const at = (f ?? c.m.at) - c.m.first;
     await new Promise(ok => { c.el.requestVideoFrameCallback(ok); c.el.currentTime = (at + .5) / c.m.fps; setTimeout(ok, 1500); });
     if (me !== turn) return;
+    if (cur.duration !== c.m.length) { cur.duration = c.m.length; marks(); lay(); }   /* until now it was that of the file, and its sound may be longer */
     take(c); say(c.m.sure ? "" : "Both versions may be some frames apart here"); ahead(me); if (start) play(); else exact(k, me);
   } catch (e) { if (me === turn) say(e.message); }
 }
@@ -154,7 +156,8 @@ function draw() {
   if (see.mode === "wipe") { G.save(); G.beginPath(); G.rect(b.line, 0, w, h); G.clip(); half(1); G.restore(); G.fillStyle = "#fff"; G.fillRect(Math.round(b.line) - R / 2, Math.max(0, b.y), R, Math.min(h, b.dh)); }
   $("ta").style.visibility = see.mode === "b" ? "hidden" : ""; $("tb").style.visibility = see.mode === "a" ? "hidden" : "";
 }
-const when = f => clip.m.times[f - clip.m.first] ?? f / clip.m.fps;   /* seconds in the original */
+let known = {};   /* the frame that was asked for last while pulling */
+const when = f => clip.m.times[f - clip.m.first] ?? (known.k === f ? known.t : f / clip.m.fps);   /* seconds in the original */
 function where() {
   if (!clip) return; const m = clip.m; at(when(k)); $("have").style.left = 100 * when(m.first) / m.length + "%"; $("have").style.width = 100 * (when(m.first + m.frames - 1) - when(m.first)) / m.length + "%";
   $("now").textContent = clock(when(k)) + " of " + clock(m.length) + " · frame " + k + (playing ? "" : src && src.exact && src.k === k ? " · exact" : " · loading");
@@ -194,14 +197,14 @@ function show() {
   }));
 }
 function choose(v, t) {
-  turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); $("text").value = ""; draw(); show(); buttons();
-  history.replaceState(null, "", "#" + v.v); marks(); lay(); at(0);
+  letgo(); turn++; drop(clip); drop(next); clip = next = src = null; playing = false; for (const p of stills.values()) p.then(x => x.close(), () => {}); stills = new Map(); cur = v; k = 0; turned = blind && Math.random() < .5; cur.places = places(v); see.zoom = 0; $("note").classList.remove("on"); $("text").value = ""; draw(); show(); buttons();
+  history.replaceState(null, "", "#" + v.v + (t >= 0 ? "@" + exactly(t) : "")); marks(); lay(); at(0);
   place = -1; if (t >= 0 || !cur.places.length) go({ t: Math.min(t || 0, v.duration) }, true); else jump(0);
 }
 async function verdict(good, note) {
   if (!cur || saving) return; if (!src) { say("Wait for the picture first"); return; } const v = cur; saving = true;   /* a second press must not land on the next video */
   try {
-    await api("api/verdict", { v: v.v, good, blind, note, k: clip ? k : null }); v.good = good; if (cur !== v) { show(); return; }
+    await api("api/verdict", { v: v.v, good, blind, note, k: src.k }); v.good = good; if (cur !== v) { show(); return; }
     $("note").classList.remove("on"); $("text").value = "";
     const n = after_this(v); if (n) choose(n); else { show(); say("Saved. That was the last one."); }
   } catch (e) { say("Not saved: " + e.message); } finally { saving = false; }
@@ -210,7 +213,7 @@ function ask() { if (!cur || !src || saving) return; if (playing) pause(); $("no
 
 /* ---- the timeline ---- */
 function at(t) {
-  const L = cur.duration, x = $("time"); $("pos").style.left = 100 * Math.min(1, t / L) + "%"; x.setAttribute("aria-valuenow", Math.round(t)); x.setAttribute("aria-valuetext", clock(t));
+  const L = cur.duration; $("pos").style.left = 100 * Math.min(1, t / L) + "%";
   for (const p of cur.places) for (const b of p.shown) b.classList.toggle("here", t >= p.from && t <= p.to);
 }
 function marks() {
@@ -218,11 +221,11 @@ function marks() {
   document.querySelectorAll(".mark, #track i:not(#have)").forEach(x => x.remove());
   cur.places.forEach((p, i) => {
     const title = p.what + (p.value == null ? "" : " " + p.value) + " at " + clock(p.t) + ". " + p.more, m = put("button", "mark " + p.kind, p.n), c = put("button", "place " + p.kind), s = put("i", p.kind);
-    s.style.left = 100 * p.from / L + "%"; s.style.width = 100 * (p.to - p.from) / L + "%"; $("track").append(s); m.style.left = 100 * p.t / L + "%"; $("time").append(m);
+    s.style.left = 100 * p.from / L + "%"; s.style.width = 100 * (p.to - p.from) / L + "%"; $("track").append(s); m.style.left = 100 * p.t / L + "%"; m.tabIndex = -1; $("time").append(m);   /* the list below has the same buttons, and it is there for the keyboard */
     c.append(put("i", "", p.n), (p.kind === "s" ? "" : p.what + " ") + (p.value ?? ""), put("em", "", clock(p.t).replace(/\.\d$/, ""))); if (p.kind === "s" && !chips.some(x => x.tagName === "SPAN")) chips.push(put("span", "", "Other samples")); chips.push(c);
     p.shown = [m, c]; for (const b of p.shown) { b.title = title; b.setAttribute("aria-label", title); b.onclick = () => { b.blur(); jump(i); }; }
   });
-  $("places").replaceChildren(...chips); $("time").setAttribute("aria-valuemax", Math.round(L));
+  $("places").replaceChildren(...chips);
 }
 /* what depends on the width: the times below, and marks that would cover each other go one above the other */
 function lay() {
@@ -234,13 +237,13 @@ function lay() {
 }
 let scrub = null;
 const point = e => { const r = $("time").getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * cur.duration; }, tip = t => { $("tip").textContent = clock(t); $("tip").style.left = `clamp(30px, ${100 * t / cur.duration}%, calc(100% - 30px))`; };
-$("time").onpointerdown = e => { if (!clip || e.button || e.target.closest(".mark")) return; scrub = { was: playing, late: 0 }; turn++; playing = false; clip.el.pause(); buttons(); $("time").classList.add("drag"); $("time").setPointerCapture(e.pointerId); $("time").onpointermove(e); };
+$("time").onpointerdown = e => { if (!clip || e.button || e.target.closest(".mark")) return; scrub = { was: playing, late: 0, id: e.pointerId, t: 0 }; turn++; playing = false; clip.el.pause(); buttons(); $("time").classList.add("drag"); $("time").setPointerCapture(e.pointerId); $("time").onpointermove(e); };
 $("time").onpointermove = e => {
   if (!cur) return; if (!scrub) { tip(e.target.closest(".mark") ? cur.places.find(p => p.shown[0] === e.target).t : point(e)); return; }
-  const t = point(e); tip(t); k = Math.max(0, Math.min(clip.m.total - 1, Math.round(t * clip.m.fps))); at(t); clearTimeout(scrub.late); const f = k, me = turn; scrub.late = setTimeout(() => exact(f, me), 200);   /* resting for a moment shows the picture there */
+  const t = scrub.t = point(e), me = turn; tip(t); at(t); clearTimeout(scrub.late); scrub.late = setTimeout(async () => { try { const x = await api("api/at?v=" + cur.v + "&t=" + t); if (me === turn && scrub && scrub.t === t) { known = x; k = x.k; exact(k, me); } } catch (e) { if (me === turn) say(e.message); } }, 200);   /* resting for a moment shows the picture there */
 };
-$("time").onpointerup = e => { if (!scrub) return; const { was, late } = scrub; clearTimeout(late); scrub = null; $("time").classList.remove("drag"); if (clip) go({ t: point(e) }, was); };
-$("time").onpointercancel = () => { if (!scrub) return; const { was, late } = scrub; clearTimeout(late); scrub = null; $("time").classList.remove("drag"); if (clip) go({ k }, was); };
+function letgo() { const x = scrub; if (!x) return; scrub = null; clearTimeout(x.late); $("time").classList.remove("drag"); if ($("time").hasPointerCapture(x.id)) $("time").releasePointerCapture(x.id); return x; }
+$("time").onpointerup = $("time").onpointercancel = () => { const x = letgo(); if (x && clip) go({ t: x.t }, x.was); };
 new ResizeObserver(lay).observe($("time"));
 /* 12:34, 1:02:03 or 754 as seconds */
 const seconds = x => /^\d+(:\d{1,2}){0,2}([.,]\d+)?$/.test(x) ? x.replace(",", ".").split(":").reduce((a, b) => a * 60 + +b, 0) : NaN;
@@ -249,7 +252,7 @@ $("goto").onsubmit = e => {
   if (!(n <= cur.duration)) { say(isNaN(n) ? "A time looks like 12:34" : "The video ends at " + clock(cur.duration)); return; }
   $("to").value = ""; $("to").blur(); go({ t: n }, playing);
 };
-async function link() { if (!clip) return; const x = location.href.split("#")[0] + "#" + cur.v + "@" + clock(when(k)); try { await navigator.clipboard.writeText(x); say("Copied, the link starts at " + clock(when(k))); } catch (e) { say(x); } }
+async function link() { if (!src) return; const t = when(src.k), x = location.href.split("#")[0] + "#" + cur.v + "@" + exactly(t); try { await navigator.clipboard.writeText(x); say("Copied, the link starts at " + clock(t)); } catch (e) { prompt("The link:", x); } }
 
 /* ---- keys and mouse ---- */
 const does = {

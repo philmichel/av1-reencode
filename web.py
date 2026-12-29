@@ -289,6 +289,10 @@ class Site:
         name, r = self.cache.get(f"{v} {k} {n}", ".mp4", lambda out: p.clip(k, n, out))
         return dict(url=f"media/{name}", at=at, first=k, frames=r["frames"], times=[round(x, 3) for x in p.times[k:k + n]], sure=r["sure"], fps=p.fps, total=len(p.times), length=p.times[-1], w=p.w, h=p.h, sar=p.sar, bits=BITS, strip=STRIP, sound=p.sound, block=r["block"])
 
+    def at(self, v, t):
+        """The frame at second t. Only the times of the frames know that, they may lie unevenly."""
+        p = self.pair(v); k = p.at(t); return dict(k=k, t=round(p.times[k], 3))
+
     def still(self, v, k):
         p = self.pair(v)
         if not 0 <= k < len(p.times):
@@ -369,6 +373,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, S.videos())
         if u.path == "/api/clip":
             return self.answer(200, S.clip(q.get("v", ""), int(q["k"]) if "k" in q else None, float(q.get("t", 0))))
+        if u.path == "/api/at":
+            return self.answer(200, S.at(q.get("v", ""), float(q.get("t", 0))))
         if u.path == "/api/still":
             return self.file(S.still(q.get("v", ""), int(q.get("k", -1))), "image/png")
         if m := re.fullmatch(r"/media/([0-9a-f]{24}\.mp4)", u.path):
