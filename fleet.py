@@ -23,7 +23,7 @@ TRIES = 3
 LOCK = 0x617631
 NODE = os.environ.get("NODE_NAME") or socket.gethostname()
 HELD = ("ready", "publishing", "attention")             # states with a staged file
-LAYOUT = 2   # of the tables. A change needs a new number and a step in STEPS
+LAYOUT = 3   # of the tables. A change needs a new number and a step in STEPS
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
   id text PRIMARY KEY,
@@ -68,6 +68,10 @@ CREATE TABLE verdicts (                  -- of a person who compared a finished 
   blind boolean,                         -- without knowing which one is the original
   note text);
 CREATE INDEX verdicts_token ON verdicts (token, n);
+""", 3: """
+CREATE TABLE paused (                    -- workers that finish their video and then take no other one. '*' is all of them
+  worker text PRIMARY KEY,               -- the host name, a restart does not change it
+  since timestamptz NOT NULL DEFAULT now());
 """}   # from the layout before to this one. SCHEMA is the first one
 
 
@@ -138,6 +142,10 @@ def move(c, ident, state, reason=None, wait=None, **cols):
     return r
 
 
+def paused(c, me):
+    return c.execute("SELECT 1 FROM paused WHERE worker IN ('*', %s)", (me.rsplit("-", 1)[0],)).fetchone() is not None
+
+
 def claim(c, token, worker, max_staged):
     r = c.execute("SELECT * FROM files WHERE token = %s AND state = 'working'", (token,)).fetchone()
     if r:
@@ -145,6 +153,8 @@ def claim(c, token, worker, max_staged):
     # after a restart of the database everybody gets the time to report again
     for x in c.execute("""SELECT id, tries, token FROM files WHERE state = 'working' AND lease < now() AND pg_postmaster_start_time() < now() - %s * interval '1 second' FOR UPDATE SKIP LOCKED""", (LEASE,)).fetchall():
         finish(c, x["token"], "lost", "the worker disappeared"); move(c, x["id"], "error" if x["tries"] >= TRIES else "queued", "the worker disappeared", token=None)
+    if paused(c, worker):
+        return None
     if c.execute("SELECT coalesce(sum((result->>'new_bytes')::bigint), 0) AS s FROM files WHERE state = ANY(%s)", (list(HELD),)).fetchone()["s"] > max_staged:
         return None   # the publisher has to catch up first
     r = c.execute("SELECT id, tries FROM files WHERE state = 'queued' AND here AND not_before <= now() ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
@@ -423,7 +433,7 @@ def work(x):
     while not x.limit or done < x.limit:
         token = secrets.token_hex(8); now["token"] = token; F.mounted()
         def ask(c):
-            f = claim(c, token, me, x.max_staged * 1e9); alive(c, me, "worker", "working" if f else "waiting"); return f
+            f = claim(c, token, me, x.max_staged * 1e9); alive(c, me, "worker", "working" if f else "paused" if paused(c, me) else "waiting"); return f
         f = db(ask)
         if f is None:
             if x.once:

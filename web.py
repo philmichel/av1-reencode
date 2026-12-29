@@ -197,7 +197,9 @@ class Site:
                         published=one("SELECT count(*) AS n, coalesce(sum(old_bytes - new_bytes), 0)::float AS freed FROM published"), scan=(one(f"SELECT {T('max(at)')} AS at FROM scans") or {}).get("at"), lost=one("SELECT count(*) AS n FROM runs WHERE outcome = 'lost'")["n"],
                         trouble=rows(f"SELECT id, state, reason, {T('changed')} AS at, count(*) OVER () AS all FROM files WHERE state IN ('failed', 'error', 'attention') ORDER BY changed DESC LIMIT 200"),
                         reasons=rows(r"SELECT regexp_replace(reason, '( \(|:| around ).*$', '') AS why, count(*) AS n FROM files WHERE here AND state = 'skipped' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
-                        now_running=rows(f"SELECT id, node, step, share, detail, {T('started')} AS started, {T('since')} AS since, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, coalesce((SELECT size FROM files f WHERE f.token = runs.token), (facts->>'old_bytes')::float) AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
+                        paused={x["worker"]: x["since"] for x in rows(f"SELECT worker, {T('since')} AS since FROM paused")},
+                        workers=rows("SELECT DISTINCT ON (1) regexp_replace(name, '-[0-9]+$', '') AS worker, node, doing FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes' ORDER BY 1, seen DESC"),
+                        now_running=rows(f"SELECT id, node, regexp_replace(worker, '-[0-9]+$', '') AS worker, step, share, detail, {T('started')} AS started, {T('since')} AS since, {T('seen')} AS seen, facts->'height' AS height, facts->'codec' AS codec, facts->'duration' AS duration, coalesce((SELECT size FROM files f WHERE f.token = runs.token), (facts->>'old_bytes')::float) AS size, facts->'tried' AS tried FROM runs WHERE ended IS NULL ORDER BY node, started"),
                         hours=rows(f"SELECT {T("date_trunc('hour', r.ended)")} AS at, count(*) AS n, sum((r.facts->>'old_bytes')::float - (r.facts->>'new_bytes')::float) AS saved {ready} GROUP BY 1 ORDER BY 1"),
                         last=rows(f"""SELECT f.id, r.node, {T('r.ended')} AS at, {T('r.ended - r.started')} AS took, r.facts, CASE WHEN f.here AND f.state IN ('ready', 'attention') THEN f.id || '-' || r.token END AS v, (SELECT good FROM verdicts v WHERE v.token = r.token ORDER BY n DESC LIMIT 1) AS good {ready} ORDER BY r.ended DESC LIMIT 300"""),
                         open=one("SELECT count(*) AS n FROM files f WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.token = f.token)")["n"])
@@ -308,6 +310,19 @@ class Site:
             c.execute("INSERT INTO verdicts (id, token, good, place, blind, note) VALUES (%s, %s, %s, %s, %s, %s)", (m[1], m[2], q["good"], place, bool(q.get("blind")), note))
         self.db(put)
 
+    def pause(self, q):
+        """A paused worker finishes its video and takes no other one. '*' is for all of them, and does not change what was said about a single one."""
+        w = q.get("worker")
+        if not isinstance(w, str) or not re.fullmatch(r"\*|[A-Za-z0-9._-]{1,253}", w) or type(q.get("paused")) is not bool:
+            raise Missing("this needs a worker and an answer")
+        def put(c):
+            known = w == "*" or c.execute("SELECT 1 FROM programs WHERE kind = 'worker' AND regexp_replace(name, '-[0-9]+$', '') = %s", (w,)).fetchone()
+            if known and q["paused"]:
+                c.execute("INSERT INTO paused (worker) VALUES (%s) ON CONFLICT DO NOTHING", (w,))
+            elif q["paused"] or not c.execute("DELETE FROM paused WHERE worker = %s", (w,)).rowcount and not known:
+                raise Missing("there is no such worker")
+        self.db(put)
+
 
 FACTS = "target type codec width height fps duration video_bytes sound crf svt preset score score_low vmaf vmaf_worst_second vmaf_worst_at frame_worst frame_worst_at frames lost old_bytes new_bytes times tried".split()
 
@@ -404,7 +419,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # a foreign page can send a simple form, but neither this type nor this header
         if self.headers.get_content_type() != "application/json" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             self.close_connection = True; return self.answer(403, dict(error="only from this page"))
-        if urllib.parse.urlsplit(self.path).path != "/api/verdict":
+        do = {"/api/verdict": self.site.verdict, "/api/pause": self.site.pause}.get(urllib.parse.urlsplit(self.path).path)
+        if not do:
             return self.answer(404, dict(error="nothing here"))
         try:
             q = json.loads(body)
@@ -412,7 +428,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             q = None
         if not isinstance(q, dict):
             return self.answer(400, dict(error="not understood"))
-        self.site.verdict(q); self.answer(200, dict(ok=True))
+        do(q); self.answer(200, dict(ok=True))
 
 
 class Server(http.server.ThreadingHTTPServer):
