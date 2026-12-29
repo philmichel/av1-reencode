@@ -29,6 +29,13 @@ for _ in range(N):
     assert job.find_both(one, [], R) == job.find_crf(one, R)
     whole += 1; wrong += not fits(c); smaller += c < R.crf_max and fits(c + 1)
 print(f"both sets of scenes: {whole} videos, {wrong} would score too low in the end, {smaller / whole:.1%} could be a little smaller"); assert whole > N / 2 and not wrong and smaller < whole * .3
+# sound is only moved if every packet is played equally late after its decode time
+run = M.run; at = lambda lag, n=200: [(k * .0232 + lag(k), k * .0232) for k in range(n)]
+for what, x, want in (("all", at(lambda k: .08), .08), ("none", at(lambda k: 0), 0), ("only the first", at(lambda k: .0232 * (k == 0)), 0), ("until the middle", at(lambda k: .04 * (k < 100)), 0), ("all but the last", at(lambda k: .04 * (k < 199)), 0),
+                      ("others without a time", at(lambda k: .04, 1) + [("N/A", "N/A")] * 9, 0), ("others without a decode time", at(lambda k: .04, 1) + [(k * .0232, "N/A") for k in range(9)], 0), ("one packet", at(lambda k: .04, 1), 0), ("nothing", [], 0)):
+    M.run = lambda *_: type("R", (), {"stdout": "".join(",".join(q if isinstance(q, str) else f"{q:.6f}" for q in p) + "\n" for p in x)}); got = job.sound_lag("x", 0)
+    assert abs(got[1] - want) < 1e-5 and abs(got[0] - want) < 1e-5, (what, got)
+M.run = run; print("sound is only moved as a whole")
 # names stay out of the log, however a tool or Python writes them
 for name in ("plain name", "Umläut {n} 100%", "na\udcefve \udce4", "it's \"q\"", "tab\there"):
     p = f"/lib/some dir ü/{name}.avi"; raw = os.fsencode(p)

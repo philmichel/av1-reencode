@@ -114,7 +114,7 @@ SSIMULACRA2 is known to be too generous in dark scenes. Material with many of th
 - ffmpeg cuts log lines at 1024 characters, which can leave half a file name. Take names out first, shorten afterwards.
 - File names are bytes and not always UTF-8. Use `os.fsencode()`, and never list files from a text export.
 - Length hints of old formats lie, especially WMA. Compare decoded sound. Everything has to stay on the clock of the original, otherwise sound in MPG ends up 10 ms off.
-- ffmpeg copies sound by its decode time. Some MP4 files play a whole sound track a picture or two later than that, to match the delay of the first picture, and the copy came out early. `job.sound_lag()` measures it and `mux()` puts it back. If only some of the first packets differ, nothing is moved and `verify()` decides.
+- ffmpeg copies sound by its decode time. Some MP4 files play a whole sound track a picture or two later than that, to match the delay of the first picture, and the copy came out early. `job.sound_lag()` measures it and `mux()` puts it back. If the difference is not the same for every packet, nothing is moved and `verify()` decides.
 - Many old files have pixels that are not square, or a rotation flag. Both have to survive.
 - Linux refuses a second name for a write-protected file of another user. Hence the publisher runs as the owner of the files.
 - When an NFS server crashes right after a link, rename or unlink, the client asks again and gets "exists" or "not found" for something that worked. Look at the result, never trust that answer. `unanswered()` in `test_swap.py` loses the answer of every call in turn.

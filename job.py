@@ -211,10 +211,13 @@ def shown(path):
 
 
 def sound_lag(path, i):
-    """(play time of the first packet of a sound track, seconds since its decode time), or zeros when the two are the same, as usual. In some MP4 files the whole track is played a picture or two later, and the start time that ffmpeg reports may ignore it. A single odd packet at the start is not such a case."""
-    r = M.run([M.FF + "ffprobe", "-v", "error", "-select_streams", f"a:{i}", "-show_entries", "packet=pts_time,dts_time", "-read_intervals", "%+#50", "-of", "json", M.u(path)], 600)
-    x = [(float(q["pts_time"]), float(q["dts_time"])) for q in json.loads(r.stdout).get("packets", []) if "pts_time" in q and "dts_time" in q]; lags = [t - d for t, d in x]
-    return (x[0][0], lags[0]) if x and abs(lags[0]) > .0005 and max(lags) - min(lags) < .0005 else (0.0, 0.0)
+    """(play time of the first packet of a sound track, seconds since its decode time), or zeros unless that difference is the same for every packet. Usually there is none. Some MP4 files play the whole track a picture or two later, and the start time that ffmpeg reports may ignore it."""
+    r = M.run([M.FF + "ffprobe", "-v", "error", "-select_streams", f"a:{i}", "-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0", M.u(path)], 1800)
+    x = [l.split(",")[:2] for l in r.stdout.split()]
+    if len(x) < 2 or any("N/A" in q or len(q) < 2 for q in x):
+        return 0.0, 0.0
+    lags = [float(t) - float(d) for t, d in x]
+    return (float(x[0][0]), lags[0]) if abs(lags[0]) > .0005 and max(lags) - min(lags) < .0005 else (0.0, 0.0)
 
 
 def mux(src, p, v, a, sub, tb, pts, hold, ivf, out, target):
