@@ -75,14 +75,18 @@ def probe(path):
 
 def all_played(path, p=None):
     """MP4 can tell the player to leave out a part of a track. ffmpeg follows that, so no other check would miss the part. But it is in the file, and some players show it."""
-    if os.path.splitext(path)[1].lower() not in (".mp4", ".m4v", ".mov"):
+    p = p or probe(path)
+    if "mp4" not in p["format"].get("format_name", ""):   # not the extension, some files have a wrong one
         return
-    p = p or probe(path); q = json.loads(run([FF + "ffprobe", "-v", "error", "-ignore_editlist", "1", "-show_entries", "stream=index,duration", "-of", "json", u(path)], 300).stdout)
-    whole = {s["index"]: float(s.get("duration") or 0) for s in q["streams"]}
+    seen = {s["index"]: [0, 0, 0.0] for s in p["streams"] if s["codec_type"] in ("video", "audio")}   # packets, those that are played, seconds
+    for l in run([FF + "ffprobe", "-v", "error", "-show_entries", "packet=stream_index,duration_time,flags", "-of", "csv=p=0", u(path)], 1800).stdout.splitlines():
+        i, length, flags = l.split(",")[:3]
+        if x := seen.get(int(i)):
+            x[0] += 1; x[1] += "D" not in flags; x[2] += float(length) if length != "N/A" else 0
     for s in p["streams"]:
-        left = whole.get(s["index"], 0) - float(s.get("duration") or 0)
-        if s["codec_type"] in ("video", "audio") and left > 1:
-            raise Skip(f"{left:.0f} s of the {'picture' if s['codec_type'] == 'video' else 'sound'} are in the file but not played")
+        n, played, length = seen.get(s["index"], (0, 0, 0)); stored = int(s.get("nb_frames") or 0) if s["index"] in seen else 0
+        if (stored - played) * (length / n if n else 1) > 1:
+            raise Skip(f"a part of the {'picture' if s['codec_type'] == 'video' else 'sound'} is in the file but not played")
 
 
 def facts(path, p):

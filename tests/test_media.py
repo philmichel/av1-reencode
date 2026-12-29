@@ -69,12 +69,16 @@ def captions(o, d):
 def aspect(o, d):
     for i, x in enumerate(("16/9", "4/3")): ff(*V("720x480", d=33)[:4], "-vf", f"setdar={x}", "-c:v", "mpeg2video", "-bf", "0", "-q:v", "3", f"{d}/{i}.m2v")
     cat(d + "/j.m2v", d + "/0.m2v", d + "/1.m2v"); ff("-fflags", "+genpts", "-r", "25", "-i", d + "/j.m2v", *A(66), "-c:v", "copy", "-c:a", "mp2", o)
-def left_out(track):
-    """the file tells players to stop this track after 20 of its 64 seconds"""
+def left_out(track, then_nothing=False):
+    """the file tells players to stop this track after 20 of its 64 seconds, and maybe to show nothing for the other 44, so that the length stays the same"""
     def make(o, d):
-        ff(*V(), *H, o); b = bytearray(open(o, "rb").read()); k = -1
+        ff(*V(), *H, d + "/o.mp4"); b = bytearray(open(d + "/o.mp4", "rb").read()); k = -1; num = lambda i, x=None: int.from_bytes(b[i:i + 4], "big") if x is None else b.__setitem__(slice(i, i + 4), x.to_bytes(4, "big"))
         for _ in range(track + 1): k = b.index(b"elst", k + 1)
-        assert b[k + 4:k + 12] == bytes(7) + b"\1"; b[k + 12:k + 16] = (int.from_bytes(b[k + 12:k + 16], "big") * 20 // 64).to_bytes(4, "big"); open(o, "wb").write(b)
+        assert b[k + 4:k + 12] == bytes(7) + b"\1" and b.index(b"mdat") < k; whole = num(k + 12); num(k + 12, whole * 20 // 64)
+        if then_nothing:
+            num(k + 8, 2); b[k + 24:k + 24] = (whole - whole * 20 // 64).to_bytes(4, "big") + b"\xff" * 4 + b"\0\1\0\0"
+            for box in (b"elst", b"edts", b"trak", b"moov"): q = b.rindex(box, 0, k + 4) - 4; num(q, num(q) + 12)
+        open(o, "wb").write(b)
     return make
 def size(o, d):
     for i, x in enumerate(("640x360", "480x360")): ff(*V(x, d=33)[:4], "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-bf", "0", f"{d}/{i}.h264")
@@ -107,7 +111,8 @@ SKIP |= {
  "held-last-picture.mkv": (lambda o, d: (ff(*V(d=62)[:4], "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-bf", "0", d + "/v.mp4"), ff("-i", d + "/v.mp4", "-c", "copy", "-bsf:v", "setts=duration=if(eq(N\\,1549)\\,20/TB\\,DURATION)", o)), "last picture"),
  "late-track.mpg": (late_track, "starts late|cut short|no sound"), "second-track-late.mpg": (second_late, "starts late"), "captions.mp4": (captions, "(?i)caption"), "shape-changes.mpg": (aspect, "shape or size"), "size-changes.mkv": (size, "shape or size"), "size-changes.mp4": (size, "shape or size"),
  "clock-jump.ts": (jump, "hole|irregular|cut short"), "clock-jump.mpg": (jump, "hole|irregular|cut short"), "partly-interlaced.mp4": (partly, "interlaced"), "ordered.mkv": (ordered, "ordered"),
- "picture-left-out.mp4": (left_out(0), "4[34] s of the picture are in the file but not played"), "sound-left-out.mp4": (left_out(1), "4[34] s of the sound are in the file but not played"),
+ "picture-left-out.mp4": (left_out(0), "part of the picture is .* not played"), "sound-left-out.mp4": (left_out(1), "part of the sound is .* not played"),
+ "left-out-same-length.mp4": (left_out(1, True), "part of the sound is .* not played"), "left-out-other-name.avi": (left_out(0), "part of the picture is .* not played"),
  "colours-change.mp4": (colours, "colours change"), "place.mp4": (lambda o, d: ff(*V(), *H, "-metadata", "location=+48.1000+011.5000/", o), "camera"),
  "p3.mp4": (lambda o, d: ff(*V(), *H, "-vf", "setparams=colorspace=bt709:color_primaries=smpte432:color_trc=bt709", o), "unusual colours"),
  "phone.mov": (lambda o, d: ff(*V(), *H, "-metadata", "com.apple.quicktime.make=Maker", "-metadata", "com.apple.quicktime.model=Phone", "-movflags", "use_metadata_tags", o), "camera"),

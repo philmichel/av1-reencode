@@ -302,8 +302,11 @@ def note_that_does_not_fit(n):
 
 @case
 def original_with_a_part_that_is_not_played(n):
-    F = Farm("leftout", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); c = F.go("publish", "--replace", "--once", EVIL=f"def f(p):\n if str(p) == {F.lib + '/' + A!r}: raise M.Skip(f'60 s of the picture in {{p}} are in the file but not played')\nM.all_played = f")
-    check(n, c == 0 and F.state(A)[0] == "skipped" and "not played" in F.state(A)[2] and not F.replaced(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and not F.staged(), (c, F.state(A), F.err)); check(n + ": no name", SECRET not in F.state(A)[2] + F.err, F.state(A))
+    for i, (what, want) in enumerate((("M.Skip(f'a part of {p} is in the file but not played')", "skipped"), ("subprocess.TimeoutExpired('ffprobe', 1800)", "ready"))):
+        F = Farm(f"leftout{i}", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.sql("UPDATE files SET result = jsonb_set(result, '{rules}', '3')")
+        for j in (f"{F.st}/files/{x}" for x in F.staged() if x.endswith(".json")): r = json.load(open(j)); open(j, "w").write(json.dumps(dict(r, rules=3)))   # made before the workers looked at this
+        c = F.go("publish", "--replace", "--once", EVIL=f"def f(p):\n if str(p) == {F.lib + '/' + A!r}: raise {what}\nM.all_played = f"); s = F.state(A)
+        check(f"{n} {i}", c == 0 and s[0] == want and not F.replaced(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and F.good_copy(A) == (want == "ready"), (c, s, F.staged(), F.err)); check(f"{n} {i}: no name", SECRET not in s[2] + F.err, s)
 
 @case
 def only_the_rights_changed(n):
