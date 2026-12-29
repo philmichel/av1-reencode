@@ -12,7 +12,8 @@ BITS, STRIP = 12, 16   # of the frame number inside a clip, and the height of it
 SECONDS = 8            # of one clip
 WIDE = 2560            # larger pictures are played smaller, most computers cannot play two of them in one. The still pictures keep their size
 KEEP = float(os.environ.get("AV1_REENCODE_CACHE", "20")) * 1e9   # of clips and pictures
-JOBS = threading.Semaphore(int(os.environ.get("AV1_REENCODE_PARALLEL", "4")))
+JOBS = threading.Semaphore(int(os.environ.get("AV1_REENCODE_PARALLEL", "3")))
+FEW = ["-threads", "8"]   # every thread holds pictures. With one for each core of a big computer a clip needs more than twice the memory and is not made faster
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -22,7 +23,7 @@ class Missing(Exception):
 
 def ffmpeg(*a, timeout=300):
     with JOBS:
-        M.run([M.FF + "ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, a)], timeout)
+        M.run([M.FF + "ffmpeg", "-v", "error", "-nostdin", "-y", "-filter_complex_threads", "8", *map(str, a)], timeout)
 
 
 class Pair:
@@ -63,7 +64,7 @@ class Pair:
     def inputs(self, k):
         """shift: when the original still starts beside the wanted frame, by how many."""
         (a, early), (b, _) = self.seek(0, min(len(self.times) - 1, max(0, k + self.shift.get(k, 0)))), self.seek(1, k)
-        return [*a, "-i", M.u(self.old), *b, "-i", M.u(self.new)], f"select='gte(t,{early:.6f})'," if early else ""
+        return [*a, *FEW, "-i", M.u(self.old), *b, *FEW, "-i", M.u(self.new)], f"select='gte(t,{early:.6f})'," if early else ""
 
     def both(self, wait, n, tail):
         """Filters that bring both to the same form. Numbers instead of times: frame 5 meets frame 5, whatever the clock of the file says."""
@@ -80,7 +81,7 @@ class Pair:
             sound = ["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", f"{n / self.fps:.3f}"] if self.sound else []
             files, wait = self.inputs(k)
             try:
-                ffmpeg(*files, "-filter_complex", g(wait), "-map", "[v]", "-r", self.rate, "-c:v", "libx264", "-preset", "veryfast", "-crf", "13", "-maxrate", "60M", "-bufsize", "60M", "-g", "12",
+                ffmpeg(*files, "-filter_complex", g(wait), "-map", "[v]", "-r", self.rate, "-c:v", "libx264", "-threads", "12", "-preset", "veryfast", "-crf", "13", "-maxrate", "60M", "-bufsize", "60M", "-g", "12",
                        "-color_range", "pc" if self.full else "tv", "-colorspace", self.matrix, "-color_primaries", self.matrix, "-color_trc", self.matrix, *sound, "-movflags", "+faststart", "-f", "mp4", M.u(out),
                        *(y for s in "xy" for y in ("-map", f"[{s}]", "-fps_mode", "passthrough", "-f", "rawvideo", M.u(f"{out}.{s}"))))
                 a, b = (open(f"{out}.{s}", "rb").read() for s in "xy")
@@ -259,10 +260,10 @@ class Site:
     def scenes(q):
         """Where the final check looked. Older results only have the places, not the scores."""
         if q.get("scenes"):
-            return [dict(at=s[0][0], score=round(sum(x[1] for x in s) / len(s), 1), low=min(s, key=lambda x: x[1])[0]) for s in q["scenes"]]
+            return [dict(at=s[0][0], score=round(sum(x[1] for x in s) / len(s), 1), low=min(s, key=lambda x: x[1])[0], end=s[-1][0]) for s in q["scenes"]]
         if not (q.get("frames") and q.get("duration") and q.get("fps")):
             return []
-        return [dict(at=round(s[0] / q["frames"] * q["duration"], 2), score=None, low=None) for s in job.final_pictures(dict(dur=q["duration"], fps=Fraction(q["fps"])), q["frames"])]
+        return [dict(at=round(s[0] / q["frames"] * q["duration"], 2), score=None, low=None, end=None) for s in job.final_pictures(dict(dur=q["duration"], fps=Fraction(q["fps"])), q["frames"])]
 
     def pair(self, v):
         if not (m := re.fullmatch(r"([0-9a-f]{16})-([0-9a-f]{16})", v)):
