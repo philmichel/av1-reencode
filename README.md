@@ -78,7 +78,7 @@ The start page shows how far it is, what the workers are doing, how much space i
 
 `/compare` shows finished videos next to their originals, the weakest ones first: with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. They are numbered on the timeline and listed below it with what was measured there. The timeline can be pulled, a time can be typed in, the whole video can be played from its beginning, and `/compare#VIDEO@12:34` is a link to one moment ("Copy link"). Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. The answers "looks good" and "not good" go into the table `verdicts`. Nothing else happens because of them.
 
-`/metrics` has numbers for Prometheus, without any names. `av1_reencode_files` and `av1_reencode_file_bytes` show how far it is. Worth an alert:
+`/metrics` has numbers for Prometheus, without any names of videos. `av1_reencode_files` and `av1_reencode_file_bytes` show how far it is. Worth an alert:
 
 | Number | When |
 | --- | --- |
@@ -86,6 +86,7 @@ The start page shows how far it is, what the workers are doing, how much space i
 | `av1_reencode_workers` | fewer than there should be: workers that gave a sign of life in the last 5 minutes |
 | `av1_reencode_waiting_bytes` | close to `--max-staged` (500 GB by default): the workers are about to pause until the publisher has caught up |
 | `av1_reencode_staging_free_bytes` | too little space for the next videos |
+| `av1_reencode_step_share`, `av1_reencode_step_started_timestamp_seconds` | both unchanged for hours: the worker may hang, although it still gives a sign of life. It may also be waiting for the storage. One line for every process that works on a video |
 | `av1_reencode_files{state=~"failed\|error\|attention"}` | grows: videos that did not work out |
 | `av1_reencode_last_scan_timestamp_seconds` | too long ago |
 

@@ -112,6 +112,12 @@ def statistics(n):
     G = F.files[f"a/{SECRET} 9.mp4"] = b"GOOD" + random.randbytes(60_000); p = f"{F.lib}/a/{SECRET} 9.mp4"; open(p, "wb").write(G); os.utime(p, ns=(T0, T0)); F.go("scan"); F.go("work", "--once"); F.go("publish", "--replace", "--once"); F.sql("TRUNCATE published"); F.go("publish", "--replace", "--once"); check(n + ": a cut line does no harm", F.sql("SELECT count(*) FROM published") == [["3"]], F.err)
 
 @case
+def same_name_on_another_machine(n):
+    F = Farm("node", {A: "GOOD", B: "GOOD"}); same = "os.getpid = lambda: 7"   # like a pod that moved
+    for k in ("one", "two"): F.go("work", "--once", "--limit", "1", NODE_NAME=k, EVIL=same)
+    check(n, F.sql("SELECT node FROM programs WHERE kind = 'worker'") == [["two"]] and F.sql("SELECT node FROM runs ORDER BY started") == [["one"], ["two"]], F.sql("SELECT * FROM programs"))
+
+@case
 def files_move_and_go(n):
     F = Farm("move", {A: "GOOD", B: "GOOD", "a/s.mp4": "SKIP", "a/f.mp4": "FAIL", "a/t1.mp4": "SKIP", "a/t2.mp4": "SKIP"}); shutil.copy2(f"{F.lib}/a/t1.mp4", f"{F.lib}/a/t2.mp4"); F.go("scan"); F.go("work", "--once"); F.go("publish", "--replace", "--once"); runs = F.sql("SELECT count(*) FROM runs")
     os.makedirs(F.lib + "/new/deep"); mv = lambda a, b: os.rename(f"{F.lib}/{a}", f"{F.lib}/{b}"); mv(A, "new/done.mp4"); mv(B[:-3] + "mp4", "new/deep/done2.mp4"); mv("a/s.mp4", "new/s.mp4"); mv("a/f.mp4", "new/deep/f.mp4"); F.go("scan"); check(n + ": counted", "4 renamed" in F.out and "0 new" in F.out and "0 gone" in F.out, F.out + F.err)
