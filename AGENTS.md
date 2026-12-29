@@ -126,7 +126,7 @@ The `Dockerfile` is the only place that says which tools are used. It builds ffm
 - Everything else (base image, psycopg, GitHub Actions) Renovate merges once all tests have passed. Nothing gets published by that, it is part of the next release.
 - The image is amd64 only and runs as any user. It writes only to `--work` and to the staging folder.
 
-GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side, only a selection of the `media` group. It remembers which files have passed, as an artifact named after the hash of the files and of the layers of the finished tools, one for the pages and one for everything else, and tests only what has not passed yet. So a change of the pages runs only `web`, and `main` and a release usually run nothing. After 90 days it forgets. A release takes about two minutes, unless a tool has changed: then wait for the build of `main` first, or both compile everything. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version, and with `latest` unless it is a pre-release such as `0.2.0-rc.1`. Deployments pin version and digest.
+GitHub Actions (`build.yaml`) builds the `test` stage, runs the groups of tests side by side. It remembers which files have passed, as an artifact named after the hash of the files and of the layers of the finished tools: one for the pages, one for the whole videos (`media`) and one for everything else, and tests only what has not passed yet. So a change of the pages runs only `web`, a change of the queue no videos, a change of the encoding all of them (about 10 minutes), and `main` and a release usually run nothing. After 90 days it forgets. A release takes about two minutes, unless a tool has changed: then wait for the build of `main` first, or both compile everything. Only a GitHub release publishes `runtime` as `ghcr.io/philmichel/av1-reencode`, tagged with the version, and with `latest` unless it is a pre-release such as `0.2.0-rc.1`. Deployments pin version and digest.
 
 A release gets a tag without a `v`, for example `gh release create 0.2.0 --generate-notes`. A new image restarts the workers and costs the encodes that are running, so collect changes that are not urgent. A maintainer decides about every release.
 
@@ -175,7 +175,7 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 - A new safeguard gets a test that fails without it. Write the test first and see it fail. Afterwards take the safeguard out once more and see that a test notices.
 - `EVIL` in `test_fleet.py` is code that runs inside the tested process, to stop it at an exact point or to make a call fail.
 - Names of test farms have to be unique. A clash only shows when all cases run in one folder.
-- The `media` group takes about ten minutes on 32 cores. Run it without the mount when you want to go on editing. GitHub runs all of it with `gh workflow run build.yaml -f all_videos=true`.
+- The `media` group takes about ten minutes on 32 cores. Run it without the mount when you want to go on editing. GitHub runs everything, passed or not, with `gh workflow run build.yaml`.
 - Outside of the image, a killed `test_fleet.py` leaves its Postgres running, and scratch files belong in a folder that is not backed up.
 - The media tests use a lower score limit, because made-up clips are hard to encode. They say nothing about quality.
 

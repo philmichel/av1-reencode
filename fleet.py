@@ -118,7 +118,7 @@ def setup(c, farm, new=False, change=True):
 
 def alive(c, me, kind, doing, **info):
     c.execute("""INSERT INTO programs (name, node, kind, seen, doing, info) VALUES (%s, %s, %s, now(), %s, %s)
-        ON CONFLICT (name) DO UPDATE SET seen = now(), doing = excluded.doing, info = excluded.info""", (me, NODE, kind, doing, Jsonb(dict(info, version=M.VERSION))))
+        ON CONFLICT (name) DO UPDATE SET node = excluded.node, seen = now(), doing = excluded.doing, info = excluded.info""", (me, NODE, kind, doing, Jsonb(dict(info, version=M.VERSION))))
 
 
 def finish(c, token, outcome, reason=None, facts=None):

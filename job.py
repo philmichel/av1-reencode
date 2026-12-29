@@ -362,6 +362,9 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     def need(ok, why):
         if not ok:
             raise M.Failed(why)
+    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
+    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
+        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     q = M.probe(out); nv, pic, na, ns, other = M.kinds(q)
     need(len(nv) == 1 and not pic and nv[0]["codec_name"] == "av1", "no AV1 track in the result")
     n = nv[0]
@@ -411,9 +414,6 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     crc = f"{work}/check.crc"; watch.step("play", frames)
     r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
     need(not r.stderr.strip(), "playback errors: " + r.stderr); need(len(shown(crc)[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
-    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
-    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
-        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     groups = final_pictures(t, frames); pick = sum(groups, [])
     watch.step("compare", frames); compare(src, out, v, work, frames, watch.flags()); watch.step("score")
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
