@@ -751,31 +751,45 @@ def resume(x):
             i, t = x.discard.split("-")
             if not os.path.exists(F.stop) or not F.marked(i, t):
                 print("the publisher has not stopped, or not because of this one", file=sys.stderr); return 2
-            if not in_library(F, i, t):
+            has = in_library(F, i, t)
+            def settle(c):
+                row = c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s FOR UPDATE", (i, t)).fetchone()   # may have to wait
+                if not has or unchanged(*has) is None:
+                    return False
+                if row:
+                    move(c, i, "skipped", "settled by hand", token=None)
+                return True
+            if not db(settle):
                 print("the library does not have this video, so the staged copy may be the last one. Put a copy of it back first", file=sys.stderr); return 2
-            db(lambda c: c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s FOR UPDATE", (i, t)).fetchone() and move(c, i, "skipped", "settled by hand", token=None)); F.forget(i, t)
+            F.forget(i, t)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(F.stop)
     return 0
 
 
+def unchanged(path, known=None):
+    """What identifies this file, None if it is empty, no file or not the known one any more."""
+    with contextlib.suppress(FileNotFoundError):
+        s = swap.fresh(path); k = swap.identity(path)
+        return k if s and stat.S_ISREG(s.st_mode) and s.st_size and known in (None, k) else None
+
+
 def in_library(F, i, t):
-    """Whether the library has any file for this video, the original, the new one or what a person put there."""
+    """(path, identity) of a file that the library has for this video: the original, the new one or what a person put there. None if there is nothing."""
     p, r, video = F.path(i), F.note(i, t), F.video(i, t)
     if not os.path.isdir(os.path.dirname(p)) or not F.inside(p):
-        return False
-    def there(q):
-        s = swap.fresh(q); return s is not None and stat.S_ISREG(s.st_mode) and s.st_size > 0
-    if there(p) or r and there(M.final_name(p, r["target"])):
-        return True
+        return None
+    for q in (p, *([M.final_name(p, r["target"])] if r else [])):
+        if k := unchanged(q):
+            return q, k
     if r or not video:
-        return False
+        return None
     want = swap.sha256(video, drop_cache=True)   # without the note a file with a similar name may be any other video
-    def same(q):
+    for q in (M.final_name(p, x) for x in ("mp4", "mkv")):
         with contextlib.suppress(FileNotFoundError):   # it may go away while it is read
-            a = swap.identity(q); return swap.sha256(q, drop_cache=True) == want and swap.identity(q) == a
-        return False
-    return any(there(q) and same(q) for q in (M.final_name(p, k) for k in ("mp4", "mkv")))
+            if (k := unchanged(q)) and swap.sha256(q, drop_cache=True) == want:
+                return q, k
+    return None
 
 
 # ---------------------------------------------------------------- the rest

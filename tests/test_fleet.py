@@ -527,10 +527,11 @@ def person_puts_the_staged_copy_back(n):
 @case
 def discard_without_a_note(n):
     gone = "old = swap.sha256\ndef sha256(p, **k):\n    h = old(p, **k)\n    if p.startswith(os.environ['LIB']): os.unlink(p)\n    return h\nswap.sha256 = sha256"
-    for i, (put, want) in enumerate((("other", 2), ("same", 0), ("deleted meanwhile", 2))):   # beside a .wmv that was replaced there may be an .mkv that has nothing to do with it
+    waits = "old = fleet.in_library\ndef has(*a):\n    x = old(*a)\n    os.unlink(x[0])\n    return x\nfleet.in_library = has"
+    for i, (put, want) in enumerate((("other", 2), ("same", 0), ("deleted meanwhile", 2), ("deleted while the database is busy", 2))):   # beside a .wmv that was replaced there may be an .mkv that has nothing to do with it
         F = Farm(f"nonote{i}", {B: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); r = F.sql("SELECT id || '-' || token FROM files")[0][0]; new = f"{F.lib}/{B[:-3]}"; open(f"{F.st}/files/{r}.json", "w").write("{"); c = F.go("publish", "--replace", "--once")
         if put == "other": os.unlink(new + "mp4"); open(new + "mkv", "wb").write(b"another video")
-        d = F.go("resume", "--discard", r, LIB=F.lib, **({"EVIL": gone} if put.startswith("deleted") else {})); check(f"{n}: {put}", c == 4 and d == want and F.good_copy(B) == bool(want) and os.path.exists(F.st + "/STOP") == bool(want), (c, d, F.err))
+        d = F.go("resume", "--discard", r, LIB=F.lib, **({"EVIL": waits if "busy" in put else gone} if put.startswith("deleted") else {})); check(f"{n}: {put}", c == 4 and d == want and F.good_copy(B) == bool(want) and os.path.exists(F.st + "/STOP") == bool(want), (c, d, F.err))
 
 @case
 def resume_is_careful(n):
