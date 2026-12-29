@@ -73,6 +73,18 @@ def probe(path):
     return p
 
 
+def all_played(path, p=None):
+    """MP4 can tell the player to leave out a part of a track. ffmpeg follows that, so no other check would miss the part. But it is in the file, and some players show it."""
+    if os.path.splitext(path)[1].lower() not in (".mp4", ".m4v", ".mov"):
+        return
+    p = p or probe(path); q = json.loads(run([FF + "ffprobe", "-v", "error", "-ignore_editlist", "1", "-show_entries", "stream=index,duration", "-of", "json", u(path)], 300).stdout)
+    whole = {s["index"]: float(s.get("duration") or 0) for s in q["streams"]}
+    for s in p["streams"]:
+        left = whole.get(s["index"], 0) - float(s.get("duration") or 0)
+        if s["codec_type"] in ("video", "audio") and left > 1:
+            raise Skip(f"{left:.0f} s of the {'picture' if s['codec_type'] == 'video' else 'sound'} are in the file but not played")
+
+
 def facts(path, p):
     """What a statistic wants to know about the original."""
     v = next((s for s in p["streams"] if s["codec_type"] == "video" and not s["disposition"].get("attached_pic")), {}); a = [s.get("codec_name") for s in p["streams"] if s["codec_type"] == "audio"]

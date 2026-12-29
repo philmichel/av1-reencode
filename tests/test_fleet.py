@@ -25,7 +25,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
-    if "REAL" not in os.environ: job.process = fake
+    if "REAL" not in os.environ: job.process = fake; M.all_played = lambda *a: None   # the videos here are only noise
     exec(os.environ.get("EVIL", ""))   # a test can put trouble into this process
     sys.argv[1:] = sys.argv[2:]; sys.exit(fleet.main())
 
@@ -299,6 +299,11 @@ def tables_of_another_version(n):
 def note_that_does_not_fit(n):
     for i, (c, want) in enumerate(((dict(rules=job.RULES_FROM - 1), "failed"), (dict(preset=6), "failed"), (dict(crf=None), "failed"), (dict(old_bytes=10 ** 12), "queued"), (dict(new_bytes=5), "queued"), (dict(token="x"), "queued"), (dict(id="x"), "queued"))):
         F = Farm(f"unfit{i}", {A: "GOOD"}); F.go("work", "--once"); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]; r = dict(json.load(open(j)), **c); open(j, "w").write(json.dumps(r)); e = F.go("publish", "--replace", "--once"); check(f"{n} {c}", e == 0 and F.tree()[A][0] == F.files[A] and F.state(A)[0] == want and F.sql("SELECT count(*) FROM published") == [["0"]], (e, F.state(A), F.err))
+
+@case
+def original_with_a_part_that_is_not_played(n):
+    F = Farm("leftout", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); c = F.go("publish", "--replace", "--once", EVIL=f"def f(p):\n if str(p) == {F.lib + '/' + A!r}: raise M.Skip(f'60 s of the picture in {{p}} are in the file but not played')\nM.all_played = f")
+    check(n, c == 0 and F.state(A)[0] == "skipped" and "not played" in F.state(A)[2] and not F.replaced(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and not F.staged(), (c, F.state(A), F.err)); check(n + ": no name", SECRET not in F.state(A)[2] + F.err, F.state(A))
 
 @case
 def only_the_rights_changed(n):

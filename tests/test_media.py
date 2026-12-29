@@ -69,6 +69,13 @@ def captions(o, d):
 def aspect(o, d):
     for i, x in enumerate(("16/9", "4/3")): ff(*V("720x480", d=33)[:4], "-vf", f"setdar={x}", "-c:v", "mpeg2video", "-bf", "0", "-q:v", "3", f"{d}/{i}.m2v")
     cat(d + "/j.m2v", d + "/0.m2v", d + "/1.m2v"); ff("-fflags", "+genpts", "-r", "25", "-i", d + "/j.m2v", *A(66), "-c:v", "copy", "-c:a", "mp2", o)
+def left_out(track):
+    """the file tells players to stop this track after 20 of its 64 seconds"""
+    def make(o, d):
+        ff(*V(), *H, o); b = bytearray(open(o, "rb").read()); k = -1
+        for _ in range(track + 1): k = b.index(b"elst", k + 1)
+        assert b[k + 4:k + 12] == bytes(7) + b"\1"; b[k + 12:k + 16] = (int.from_bytes(b[k + 12:k + 16], "big") * 20 // 64).to_bytes(4, "big"); open(o, "wb").write(b)
+    return make
 def size(o, d):
     for i, x in enumerate(("640x360", "480x360")): ff(*V(x, d=33)[:4], "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-bf", "0", f"{d}/{i}.h264")
     cat(d + "/j.h264", d + "/0.h264", d + "/1.h264"); ff("-fflags", "+genpts", "-r", "25", "-i", d + "/j.h264", *A(66), "-c:v", "copy", "-c:a", "aac", o)
@@ -100,6 +107,7 @@ SKIP |= {
  "held-last-picture.mkv": (lambda o, d: (ff(*V(d=62)[:4], "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-bf", "0", d + "/v.mp4"), ff("-i", d + "/v.mp4", "-c", "copy", "-bsf:v", "setts=duration=if(eq(N\\,1549)\\,20/TB\\,DURATION)", o)), "last picture"),
  "late-track.mpg": (late_track, "starts late|cut short|no sound"), "second-track-late.mpg": (second_late, "starts late"), "captions.mp4": (captions, "(?i)caption"), "shape-changes.mpg": (aspect, "shape or size"), "size-changes.mkv": (size, "shape or size"), "size-changes.mp4": (size, "shape or size"),
  "clock-jump.ts": (jump, "hole|irregular|cut short"), "clock-jump.mpg": (jump, "hole|irregular|cut short"), "partly-interlaced.mp4": (partly, "interlaced"), "ordered.mkv": (ordered, "ordered"),
+ "picture-left-out.mp4": (left_out(0), "4[34] s of the picture are in the file but not played"), "sound-left-out.mp4": (left_out(1), "4[34] s of the sound are in the file but not played"),
  "colours-change.mp4": (colours, "colours change"), "place.mp4": (lambda o, d: ff(*V(), *H, "-metadata", "location=+48.1000+011.5000/", o), "camera"),
  "p3.mp4": (lambda o, d: ff(*V(), *H, "-vf", "setparams=colorspace=bt709:color_primaries=smpte432:color_trc=bt709", o), "unusual colours"),
  "phone.mov": (lambda o, d: ff(*V(), *H, "-metadata", "com.apple.quicktime.make=Maker", "-metadata", "com.apple.quicktime.model=Phone", "-movflags", "use_metadata_tags", o), "camera"),

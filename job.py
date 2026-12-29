@@ -3,7 +3,7 @@ import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, ma
 from fractions import Fraction
 import media as M, swap
 
-RULES = 3   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
+RULES = 4   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
 RULES_FROM = 3   # the publisher still takes results that were made by these rules
 
 
@@ -496,7 +496,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
             sha = copy_hashed(path, src)
             if swap.identity(path) != ident or os.path.getsize(src) != ident["size"]:
                 raise M.Skip("changed while it was being read")
-        watch.step("check"); t = M.timing(src, v); watch.facts["video_bytes"] = t["video_bytes"]; watch.step("check", t["packets"])
+        watch.step("check"); M.all_played(src, p); t = M.timing(src, v); watch.facts["video_bytes"] = t["video_bytes"]; watch.step("check", t["packets"])
         if src.endswith(".mkv") and M.linked_chapters(src):
             raise M.Skip("linked or ordered chapters")
         t["times"] = M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)   # AVI and VC-1 only store when a frame is decoded, and it is shown later
