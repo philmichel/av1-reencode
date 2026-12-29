@@ -129,7 +129,7 @@ function pause() { if (!clip) return; playing = false; clip.el.pause(); buttons(
 /* paused: the very same frame of both files again, this time without any loss */
 function still(f) {
   if (!stills.has(f)) {
-    const v = cur.v, p = (async () => { const r = await fetch("api/still?v=" + v + "&k=" + f); if (!r.ok) throw new Error("this frame cannot be shown"); if (cur.v === v) known.set(f, +r.headers.get("Frame-Time")); return createImageBitmap(await r.blob()); })();
+    const v = cur.v, p = (async () => { const r = await fetch("api/still?v=" + v + "&k=" + f); if (!r.ok) throw new Error("this frame cannot be shown"); const t = r.headers.get("Frame-Time"); if (t && cur.v === v) known.set(f, +t); return createImageBitmap(await r.blob()); })();
     p.catch(() => stills.delete(f)); stills.set(f, p); if (stills.size > 12) { const [a, b] = stills.entries().next().value; stills.delete(a); b.then(x => { if (!src || src.img !== x) x.close(); }, () => {}); }
   }
   return stills.get(f);
