@@ -78,14 +78,12 @@ def all_played(path, p=None):
     p = p or probe(path)
     if "mp4" not in p["format"].get("format_name", ""):   # not the extension, some files have a wrong one
         return
-    seen = {s["index"]: [0, 0, 0.0] for s in p["streams"] if s["codec_type"] in ("video", "audio")}   # packets, those that are played, seconds
-    for l in run([FF + "ffprobe", "-v", "error", "-show_entries", "packet=stream_index,duration_time,flags", "-of", "csv=p=0", u(path)], 1800).stdout.splitlines():
-        i, length, flags = l.split(",")[:3]
-        if x := seen.get(int(i)):
-            x[0] += 1; x[1] += "D" not in flags; x[2] += float(length) if length != "N/A" else 0
+    def look(more):   # how long each stored packet lasts, by track and place in the file
+        rows = (l.split(",") for l in run([FF + "ffprobe", "-v", "error", *more, "-show_entries", "packet=stream_index,duration_time,pos,flags", "-of", "csv=p=0", u(path)], 1800).stdout.splitlines())
+        return {(int(x[0]), x[2]): float(x[1]) if x[1] != "N/A" else 0 for x in rows if "D" not in x[3]}
+    stored, played = together(look, (["-ignore_editlist", "1"], []))
     for s in p["streams"]:
-        n, played, length = seen.get(s["index"], (0, 0, 0)); stored = int(s.get("nb_frames") or 0) if s["index"] in seen else 0
-        if (stored - played) * (length / n if n else 1) > 1:
+        if s["codec_type"] in ("video", "audio") and sum(t for k, t in stored.items() if k[0] == s["index"] and k not in played) > 1:
             raise Skip(f"a part of the {'picture' if s['codec_type'] == 'video' else 'sound'} is in the file but not played")
 
 
