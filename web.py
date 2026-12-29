@@ -247,11 +247,11 @@ class Site:
         def q(c):
             rows = lambda s: c.execute(s).fetchall(); one = lambda s: c.execute(s).fetchone()["x"]
             states = rows("SELECT s AS state, count(f.id) AS n, coalesce(sum(f.size), 0)::bigint AS size FROM unnest(array['queued', 'working', 'ready', 'publishing', 'done', 'skipped', 'failed', 'error', 'attention']) s LEFT JOIN files f ON f.state = s AND (f.here OR s = 'attention') GROUP BY 1 ORDER BY 1")
-            now = rows("SELECT worker, extract(epoch FROM coalesce(since, started))::float AS since, coalesce(share, 0)::float AS share FROM runs WHERE ended IS NULL AND seen > now() - interval '5 minutes' ORDER BY 1")
+            now = rows("SELECT DISTINCT ON (worker) worker, extract(epoch FROM coalesce(since, started))::float AS since, coalesce(share, 0)::float AS share FROM runs WHERE ended IS NULL AND seen > now() - interval '5 minutes' ORDER BY worker, started DESC, token"); label = str.maketrans({"\\": r"\\", '"': r'\"', "\n": r"\n"})
             return dict(**{k: [(f'{{state="{r["state"]}"}}', r[c]) for r in states] for k, c in (("files", "n"), ("file_bytes", "size"))},
                         runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT s AS outcome, count(r.token) AS n FROM unnest(array['ready', 'skipped', 'failed', 'error', 'retry', 'stopped', 'lost']) s LEFT JOIN runs r ON r.outcome = s GROUP BY 1 ORDER BY 1")],
                         workers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes'"))],
-                        **{k: [(f'{{worker={json.dumps(r["worker"], ensure_ascii=False)}}}', r[c]) for r in now] for k, c in (("step_started_timestamp_seconds", "since"), ("step_share", "share"))},
+                        **{k: [(f'{{worker="{r["worker"].translate(label)}"}}', r[c]) for r in now] for k, c in (("step_started_timestamp_seconds", "since"), ("step_share", "share"))},
                         waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],
                         saved_bytes_total=[("", one("SELECT coalesce(sum(old_bytes - new_bytes), 0)::bigint AS x FROM published"))], last_scan_timestamp_seconds=[("", one("SELECT coalesce(extract(epoch FROM max(at)), 0)::bigint AS x FROM scans"))])
         inside = os.listdir(self.F.root)
