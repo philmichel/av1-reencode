@@ -83,7 +83,8 @@ Blind tests with one viewer:
 - "Would you keep this?", 86 rounds, CRF 32 to 55: every version with a score of 60 or more was accepted, every rejected one had 58 or less.
 - The first limits were 65 on average, no scene below 60, CRF up to 36: what the second test accepted, plus a margin.
 - Whole videos made with them, 11 of them looked at on a computer monitor with frozen pictures: 7 were too soft, skin and hair above all. All of those scored 65 to 68.5, the two above 69 were fine.
-- So since `RULES` 3 it is 72 on average, no scene below 66, CRF up to 30. That is the point where the first test became guessing, plus a margin. The same 7 places were made again with it: 6 were fine, and the seventh video would save less than 30 % now and stays as it is. With 75 all 7 were fine, for files a quarter larger.
+- So with `RULES` 3 it was 72 on average, no scene below 66, CRF up to 30. That is the point where the first test became guessing, plus a margin. The same 7 places were made again with it: 6 were fine, and the seventh video would save less than 30 % now and stays as it is. With 75 all 7 were fine, for files a quarter larger.
+- Since `RULES` 4 it is 70 on average, still with no scene below 66. All 23 videos made with 72 that were looked at were fine, also at their weakest scenes of 66 to 69. All 7 rejected ones from before had a scene below 65, so none of them would pass now either. Nobody has looked at videos between 70 and 72 yet: look at the first ones, and go back if they are too soft.
 
 SSIMULACRA2 is known to be too generous in dark scenes. Material with many of them needs a look of its own.
 

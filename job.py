@@ -3,7 +3,7 @@ import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, ma
 from fractions import Fraction
 import media as M, swap
 
-RULES = 3   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
+RULES = 4   # goes up when a change here or in media.py would decide differently about files. Then "requeue --old-rules" looks at them again
 RULES_FROM = 3   # the publisher still takes results that were made by these rules
 
 
@@ -49,7 +49,7 @@ class Watch:
 
 @dataclasses.dataclass
 class Rules:
-    score: float = 72      # average SSIMULACRA2
+    score: float = 70      # average SSIMULACRA2
     score_min: float = 66  # worst sample
     saving: float = 0.30
     crf_max: int = 30
