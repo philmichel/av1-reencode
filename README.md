@@ -156,6 +156,7 @@ tests/nfs/run.sh                     # the same on NFS, with the server killed w
 tests/test_fleet.py DIR [SECONDS]    # queue, workers and publisher with a real Postgres, everything killed at random. ONLY=REGEX runs a part
 tests/test_watch.py DIR              # progress and step times of one real encode
 tests/test_media.py DIR              # good, odd and sabotaged clips through the whole program
+tests/test_compare.py DIR            # the comparison in several pieces: the same numbers as in one, also when a piece goes wrong
 tests/test_web.py DIR                # the page for comparing: the right frame everywhere, and what its server answers
 tests/browser.mjs CHROMIUM URL DIR   # the same page in a real browser
 ```

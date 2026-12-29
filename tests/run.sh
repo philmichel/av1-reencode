@@ -27,7 +27,7 @@ for group; do
     start queue3 env ONLY="^(?!.*($A|$B))" python3 test_fleet.py "$t/q3" 0; small
     start queue4 env ONLY=chaos python3 test_fleet.py "$t/q4" "${CHAOS:-20}"; finish ;;
   tools)
-    start tools python3 test_tools.py "$t/tools"; start watch python3 test_watch.py "$t/watch"; finish ;;
+    start tools python3 test_tools.py "$t/tools"; start watch python3 test_watch.py "$t/watch"; start compare python3 test_compare.py "$t/compare"; finish ;;
   media)
     start media python3 test_media.py "$t/media" "${ONLY:-}"; finish ;;
   web)

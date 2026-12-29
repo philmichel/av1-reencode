@@ -1,5 +1,6 @@
 """One file from start to finish: copy, choose CRF, encode, mux, verify. Never changes the original."""
 import argparse, array, contextlib, dataclasses, errno, fcntl, hashlib, json, math, os, re, secrets, shutil, struct, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 import media as M, swap
 
@@ -12,11 +13,11 @@ class Watch:
     def __init__(self):
         self.facts, self.times, self.now_, self.last, self.n, self.folder = {}, {}, None, None, 0, None
 
-    def step(self, name, frames=0, detail=None):
+    def step(self, name, frames=0, detail=None, pieces=1):
         t = time.time(); old = self.now_
         if old:
             self.times[old["step"]] = round(self.times.get(old["step"], 0) + t - old["since"], 1)
-        self.last = name or self.last; self.n += 1; self.now_ = name and dict(step=name, since=t, frames=frames, detail=detail, file=f"{self.folder}/progress-{self.n}")
+        self.last = name or self.last; self.n += 1; self.now_ = name and dict(step=name, since=t, frames=frames, detail=detail, files=[f"{self.folder}/progress-{self.n}-{k}" for k in range(pieces)])
 
     def tell(self, frames):
         """For a step that counts by itself."""
@@ -27,9 +28,9 @@ class Watch:
         others = [x for x in self.facts.get("tried", []) if (x["crf"], x["scenes"]) != (crf, scenes)]
         self.facts["tried"] = [*others, dict(crf=crf, score=score and round(score, 2), low=low and round(low, 2), size=round(size, 4), scenes=scenes)]
 
-    def flags(self):
-        """For the ffmpeg command that does this step."""
-        return ("-progress", "file:" + self.now_["file"], "-stats_period", "5")
+    def flags(self, piece=0):
+        """For the ffmpeg command that does this step, or this piece of it."""
+        return ("-progress", "file:" + self.now_["files"][piece], "-stats_period", "5")
 
     def now(self):
         """share = part of the step that is done, None if nobody knows"""
@@ -39,11 +40,12 @@ class Watch:
         share = 0.0 if x["frames"] else None
         if x["frames"] and "done" in x:
             share = min(1.0, round(x["done"] / x["frames"], 4))
-        with contextlib.suppress(OSError):   # the tool has not started yet, or the step just ended
-            if x["frames"] and "done" not in x:
-                with open(x["file"], "rb") as f:
-                    f.seek(max(0, os.fstat(f.fileno()).st_size - 2000)); n = re.findall(rb"frame=\s*(\d+)", f.read())
-                share = min(1.0, round(int(n[-1]) / x["frames"], 4)) if n else 0.0
+        if x["frames"] and "done" not in x:
+            done = 0
+            for path in x["files"]:
+                with contextlib.suppress(OSError), open(path, "rb") as f:   # the tool has not started yet, or the step just ended
+                    f.seek(max(0, os.fstat(f.fileno()).st_size - 2000)); n = re.findall(rb"frame=\s*(\d+)", f.read()); done += int(n[-1]) if n else 0
+            share = min(1.0, round(done / x["frames"], 4))
         return dict(step=x["step"], since=x["since"], share=share, detail=x["detail"])
 
 
@@ -196,15 +198,16 @@ def find_crf(trial, rules):
 
 
 def shown(path):
-    """(time base, timestamp of every decoded frame) from a framecrc file."""
-    tb, rows = None, []
+    """(time base, time of every decoded frame, checksum of every decoded frame) from a framecrc file, for its first track."""
+    tb, times, sums = None, [], []
     with open(path) as f:
         for l in f:
+            x = l.split(",")
             if l.startswith("#tb 0:"):
                 tb = Fraction(l.split(":")[1].strip())
-            elif l[0] != "#" and l.split(",")[0].strip() == "0":
-                rows.append(int(l.split(",")[2]))
-    return tb, rows
+            elif l[0] != "#" and x[0].strip() == "0":
+                times.append(int(x[2])); sums.append(x[5].strip())
+    return tb, times, sums
 
 
 def mux(src, p, v, a, sub, tb, pts, hold, ivf, out, target):
@@ -332,13 +335,9 @@ def packets(path, kind, i):
 DIP = 28   # dB. Real encodes stay above 31, glitches are between 9 and 27
 
 
-def worst_frame(path, frames):
-    """The lowest PSNR of any single frame, in brightness or in one of the two colours, and the number of that frame. Finds a flash of wrong brightness or colour that averages and SSIM-like scores miss."""
-    with open(path) as g:
-        rows = [[min(math.inf, float(l.split(f" psnr_{c}:")[1].split()[0])) for c in ("y", "u", "v")] for l in g]
-    if len(rows) != frames:
-        raise M.Failed("full comparison incomplete")
-    q, n = min((min(x), n) for n, x in enumerate(rows)); return min(60, q), n
+def worst_frame(psnr):
+    """The lowest PSNR of any single frame, and the number of that frame. Finds a flash of wrong brightness or colour that averages and SSIM-like scores miss."""
+    q, n = min((x, n) for n, x in enumerate(psnr)); return min(60, q), n
 
 
 def worst_second(f, w):
@@ -346,18 +345,62 @@ def worst_second(f, w):
     return min((sum(f[i:i + w]) / len(f[i:i + w]), i) for i in range(0, max(1, len(f) - w + 1)))
 
 
-def compare(src, out, v, work, frames, progress=()):
-    """VMAF and PSNR of the whole video. The filter graph opens the videos itself and takes a frame when it needs one. As normal inputs one video can get thousands of frames ahead, all kept in memory."""
+PIECES = 4   # of a video that are compared at the same time
+
+
+def compare(src, out, v, work, old, new, starts, watch, log):
+    """(VMAF of every sixth frame, lowest PSNR of every frame in brightness or one of the two colours) for the whole video.
+    libvmaf keeps only one core busy, so several pieces at once are much faster. Not every file can be entered in the middle. So the pieces count only if each of their frames has the checksum that it had when the file was decoded from its start.
+    old and new are what shown() says about both files, starts is where they begin."""
+    frames = len(old[1])
+    if frames >= 300 * PIECES:
+        cuts = [round(frames * k / PIECES / 6) * 6 for k in range(PIECES)] + [frames]; watch.step("compare", frames, pieces=PIECES)
+        def piece(k):
+            a, b = max(0, cuts[k] - 6), cuts[k + 1]   # VMAF also looks at the frame before
+            for jump in (True, False) if a else (False,):   # the second time it reads everything before the piece and skips it
+                vmaf, psnr, sums = measure(src, out, v, f"{work}/piece{k}", [span(x, s, a, b, jump) for x, s in ((old, starts[0]), (new, starts[1]))], frames, watch.flags(k))
+                if sums == [old[2][a:b], new[2][a:b]] and len(psnr) == b - a and len(vmaf) == (b - a + 5) // 6:
+                    return vmaf[(cuts[k] - a) // 6:], psnr[cuts[k] - a:]
+                log(f"piece {k + 1} has other frames than expected" + ", reading it from the start of the file" * jump)
+            raise M.Failed("no piece like that")
+        try:
+            with ThreadPoolExecutor(PIECES) as pool:
+                r = list(pool.map(piece, range(PIECES)))
+            watch.facts["pieces"] = PIECES; return [sum((x[i] for x in r), []) for i in (0, 1)]
+        except Exception as e:
+            log(f"comparing it in one piece ({type(e).__name__}: {str(e)[:200]})")
+    watch.step("compare", frames); watch.facts["pieces"] = 1; vmaf, psnr, _ = measure(src, out, v, f"{work}/whole", (("", ""), ("", "")), frames, watch.flags())
+    if len(psnr) != frames or len(vmaf) < frames // 6:
+        raise M.Failed("full comparison incomplete")
+    return vmaf, psnr
+
+
+def span(x, start, a, b, jump):
+    """How to read only the frames a to b - 1: (option for the movie filter, filter). With a jump the limits are times between two frames, without one it counts."""
+    t = lambda n: float((x[1][n - 1] + x[1][n]) * x[0] / 2)
+    unit, limit = ("", lambda n: f"{t(n):.6f}") if jump else ("_frame", str)
+    return f":sp={max(0, t(a) - start - 2):.3f}" if jump else "", "trim=" + ":".join(([f"start{unit}={limit(a)}"] if a else []) + ([f"end{unit}={limit(b)}"] if b < len(x[1]) else [])) + ","
+
+
+def measure(src, out, v, name, spans, frames, progress=()):
+    """(VMAF, PSNR, checksums of the frames of both files). The filter graph opens the videos itself and takes a frame when it needs one. As normal inputs one video can get thousands of frames ahead, all kept in memory."""
     # no threads inside libvmaf: its pool corrupts memory now and then (seen with 3.0 on pictures up to 512 wide)
-    video = lambda p: f"movie={p}:s=V:dec_threads={M.LP},"
-    g = (f"{video(out)}settb=AVTB,setpts=N/25/TB,format=yuv420p10le[d];{video(src)}settb=AVTB,setpts=N/25/TB,{M.picture_filter(v)},split[r][r2];"
-         f"[d][r]libvmaf=model=version={'vmaf_4k_v0.6.1' if v['width'] >= 2560 else 'vmaf_v0.6.1'}:n_threads=0:n_subsample=6:log_fmt=json:log_path={work}/v.json[o];[o][r2]psnr=stats_file={work}/psnr.txt")
-    M.run([M.FF + "ffmpeg", "-v", "error", *progress, "-filter_complex", g, "-f", "null", "-"], 3600 + frames)
+    part = any(any(x) for x in spans); (s1, t1), (s2, t2) = spans; tap = lambda i: f",split[x{i}][h{i}];[x{i}]" if part else ","
+    video = lambda p, s, t, i: f"movie={p}:s=V:dec_threads={M.LP}{s},{t}settb=AVTB,setpts=N/25/TB{tap(i)}"
+    g = (f"{video(out, s2, t2, 1)}format=yuv420p10le[d];{video(src, s1, t1, 0)}{M.picture_filter(v)},split[r][r2];"
+         f"[d][r]libvmaf=model=version={'vmaf_4k_v0.6.1' if v['width'] >= 2560 else 'vmaf_v0.6.1'}:n_threads=0:n_subsample=6:log_fmt=json:log_path={name}.json[o];[o][r2]psnr=stats_file={name}.txt[end]")
+    sums = [x for i in (0, 1) if part for x in ("-map", f"[h{i}]", "-c:v", "rawvideo", "-fps_mode", "passthrough", "-f", "framecrc", M.u(f"{name}.crc{i}"))]
+    M.run([M.FF + "ffmpeg", "-v", "error", *progress, "-y", "-filter_complex", g, "-map", "[end]", "-fps_mode", "passthrough", "-f", "null", "-", *sums], 3600 + frames)
+    with open(name + ".json") as f, open(name + ".txt") as h:
+        r = [x["metrics"]["vmaf"] for x in json.load(f)["frames"]], [min(float(l.split(f" psnr_{c}:")[1].split()[0]) for c in ("y", "u", "v")) for l in h], [shown(f"{name}.crc{i}")[2] for i in (0, 1) if part]
+    for x in (".json", ".txt", *((".crc0", ".crc1") if part else ())):
+        os.unlink(name + x)
+    return r
 
 
-def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch):
+def verify(src, p, v, a, sub, t, old, out, target, copied, rules, work, log, watch):
     """Every check must pass. src is the hashed local copy of the original."""
-    frames = len(pts)
+    tb, pts, _ = old; frames = len(pts)
 
     def need(ok, why):
         if not ok:
@@ -410,16 +453,13 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     fresh += ["-f", "null", "-"] if fresh else []
     crc = f"{work}/check.crc"; watch.step("play", frames)
     r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
-    need(not r.stderr.strip(), "playback errors: " + r.stderr); need(len(shown(crc)[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
+    need(not r.stderr.strip(), "playback errors: " + r.stderr); new = shown(crc); need(len(new[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
     saved = 1 - os.path.getsize(out) / os.path.getsize(src)
     if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
         raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     groups = final_pictures(t, frames); pick = sum(groups, [])
-    watch.step("compare", frames); compare(src, out, v, work, frames, watch.flags()); watch.step("score")
+    f, psnr = compare(src, out, v, work, old, new, [float(x["format"].get("start_time") or 0) for x in (p, q)], watch, log); dip, dip_at = worst_frame(psnr); watch.step("score")
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
-    f = [x["metrics"]["vmaf"] for x in json.load(open(f"{work}/v.json"))["frames"]]; os.unlink(f"{work}/v.json")
-    need(len(f) >= frames // 6, "full comparison incomplete")
-    dip, dip_at = worst_frame(f"{work}/psnr.txt", frames); os.unlink(f"{work}/psnr.txt")
     need(dip >= DIP, f"broken frames: PSNR down to {dip:.0f} dB")
     need(len(os.listdir(f"{work}/r")) == len(os.listdir(f"{work}/d")) == len(pick), "could not read the frames to compare")
     one = M.together(lambda i: M.ssimu2(f"{work}/r/{i}.png", f"{work}/d/{i}.png"), range(1, len(pick) + 1))
@@ -505,14 +545,14 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
         for attempt in range(3):
             ivf, crc, out = f"{work}/v.ivf", f"{work}/s.crc", f"{work}/out.{target}"
             watch.step("encode", t["packets"], f"crf {crf}"); M.encode(src, v, t["fps"], crf, ivf, crc=crc, progress=watch.flags())
-            tb, pts = shown(crc); os.unlink(crc); lost = t["packets"] - len(pts)
+            old = tb, pts, _ = shown(crc); os.unlink(crc); lost = t["packets"] - len(pts)
             if abs(lost) > max(3, t["packets"] // 1000):
                 raise M.Skip(f"stored and shown frames differ: {t['packets']} and {len(pts)}")
             if any(y <= x for x, y in zip(pts, pts[1:])):
                 raise M.Skip("frame times that do not increase")
             watch.step("verify"); copied = mux(src, p, v, a, sub, tb, pts, t["hold"], ivf, out, target); os.unlink(ivf)
             new = swap.sha256(out); size = os.path.getsize(out) / s.st_size; watch.tried(crf, None, None, size, "all")
-            r = verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log, watch); watch.tried(crf, r["score"], r["score_low"], size, "all")
+            r = verify(src, p, v, a, sub, t, old, out, target, copied, rules, work, log, watch); watch.tried(crf, r["score"], r["score_low"], size, "all")
             if r["ok"]:
                 break
             if crf <= rules.crf_min or attempt == 2:
