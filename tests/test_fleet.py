@@ -12,7 +12,7 @@ new_of = lambda b: b"NEW!" + b[4:len(b) * 6 // 10]
 def fake(path, work, rules, log, keep=None, watch=None):
     try: ident = swap.identity(path)
     except FileNotFoundError: raise M.Skip("the file is gone") from None
-    b = open(path, "rb").read(); watch.folder = work; watch.facts.update(codec="h264", old_bytes=len(b), rules=job.RULES, preset=int(M.PRESET)); watch.step("encode", 100, "crf 30"); open(watch.now_["file"], "w").write("frame=  40\nprogress=continue\n"); time.sleep(float(os.environ.get("SLOW", "0")) or random.uniform(0, .3)); log("reading " + path)
+    b = open(path, "rb").read(); watch.folder = work; watch.facts.update(codec="h264", old_bytes=len(b), rules=job.RULES, preset=int(M.PRESET)); watch.step("encode", 100, "crf 30"); open(watch.now_["files"][0], "w").write("frame=  40\nprogress=continue\n"); time.sleep(float(os.environ.get("SLOW", "0")) or random.uniform(0, .3)); log("reading " + path)
     watch.step(None)
     if swap.identity(path) != ident: raise M.Skip("changed while it was being read")
     if b[:4] == b"NEW!": raise M.Skip("already av1")
@@ -370,7 +370,8 @@ def folder_deleted_and_old_database(n):
 @case
 def worker_was_frozen_too_long(n):
     F = Farm("frozen", {A: "GOOD"}); w = F.start("work", "--once", SLOW="4")
-    while F.state(A)[0] != "working": time.sleep(.1)
+    end = time.time() + 30
+    while F.state(A)[0] != "working" and time.time() < end: time.sleep(.1)
     os.killpg(w.pid, signal.SIGSTOP); time.sleep(3.5); v = F.start("work", "--limit", "1")
     v.wait(60); os.killpg(w.pid, signal.SIGCONT); c = w.wait(60); check(n + ": only one result", F.state(A)[0] == "ready" and F.sql("SELECT count(*) FROM history WHERE state = 'ready'") == [["1"]], (c, F.staged())); F.go("publish", "--replace", "--once"); check(n + ": replaced", F.replaced(A) and not F.staged(), F.err)
 
@@ -391,7 +392,8 @@ def what_a_dead_worker_leaves(n):
 @case
 def worker_was_stopped(n):
     F = Farm("stopped", {A: "GOOD"}); w = F.start("work", "--once", SLOW="30")
-    while F.state(A)[0] != "working": time.sleep(.1)
+    end = time.time() + 30
+    while F.state(A)[0] != "working" and time.time() < end: time.sleep(.1)
     w.send_signal(signal.SIGTERM); c = w.wait(20); check(n, c == 0 and F.state(A)[:2] == ["queued", "0"], (c, F.state(A)))
 
 @case
