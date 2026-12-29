@@ -752,14 +752,9 @@ def resume(x):
             if not os.path.exists(F.stop) or not F.marked(i, t):
                 print("the publisher has not stopped, or not because of this one", file=sys.stderr); return 2
             has = in_library(F, i, t)
-            def settle(c):
-                row = c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s FOR UPDATE", (i, t)).fetchone()   # may have to wait
-                if not has or unchanged(*has) is None:
-                    return False
-                if row:
-                    move(c, i, "skipped", "settled by hand", token=None)
-                return True
-            if not db(settle):
+            if has:
+                db(lambda c: c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s FOR UPDATE", (i, t)).fetchone() and move(c, i, "skipped", "settled by hand", token=None))
+            if not has or unchanged(*has) is None:   # the last thing before the copy goes
                 print("the library does not have this video, so the staged copy may be the last one. Put a copy of it back first", file=sys.stderr); return 2
             F.forget(i, t)
         with contextlib.suppress(FileNotFoundError):
