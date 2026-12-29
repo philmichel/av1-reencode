@@ -1,7 +1,7 @@
 """Workers and publisher with a real Postgres: every single trouble on its own, then all at once. Encoding is faked. Usage: test_fleet.py DIR [seconds of chaos] [seed]
 ONLY=chaos runs just the last part, ONLY=REGEX just these cases, so that parts can run side by side in different folders.
 Needs psycopg, and AV1_REENCODE_PG with the folder of the Postgres programs. AV1_REENCODE_PGDATA puts the database somewhere else than DIR, when that is on NFS."""
-import hashlib, json, os, random, re, shutil, signal, socket, subprocess, sys, time
+import fcntl, hashlib, json, os, random, re, shutil, signal, socket, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT)
 import fleet, job, media as M, swap
@@ -21,7 +21,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
     if b[:4] == b"BOOM": raise RuntimeError(f"{path}: disk trouble")
     n = new_of(b); o = f"{work}/{os.getpid()}"; open(o, "wb").write(n); sha = hashlib.sha256(n).hexdigest(); job.store(o, keep, sha, log); os.unlink(o)
     weak = b[:4] == b"WEAK"
-    return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 75.0, score_low=10.0 if weak else 70.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mp4"))
+    return dict(ok=not weak, crf=49 if weak else 30, score=15.0 if weak else 75.0, score_low=10.0 if weak else 70.0, sha_old=hashlib.sha256(b).hexdigest(), sha_new=sha, old_bytes=len(b), new_bytes=len(n), final=M.final_name(path, "mkv" if path.lower().endswith(".mkv") else "mp4"))
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
@@ -62,6 +62,7 @@ class Farm:
         """what the statistics say against what the disk says"""
         n, a, b, k = map(int, self.sql("SELECT count(*), coalesce(sum(old_bytes), 0), coalesce(sum(new_bytes), 0), count(DISTINCT id) FROM published")[0]); X = [f for f, c in self.files.items() if self.replaced(f)]
         return (n, a, b, k) == (len(X), sum(len(self.files[f]) for f in X), sum(len(new_of(self.files[f])) for f in X), len(X)) and int(self.sql("SELECT count(*) FROM runs WHERE ended IS NULL")[0][0]) == int(self.sql("SELECT count(*) FROM files WHERE state = 'working'")[0][0])
+    def results(self): return [f"{i}-{t}" for i, t in self.sql("SELECT id, token FROM files WHERE state = 'ready' ORDER BY id")]
     def staged(self): return sorted(os.listdir(self.st + "/files"))
     def videos(self): return [x for x in self.staged() if not x.endswith((".json", ".swap"))]
     def tree(self): return {os.path.relpath(os.path.join(d, n), self.lib): (open(os.path.join(d, n), "rb").read(), os.stat(os.path.join(d, n)).st_mtime_ns) for d, _, fs in os.walk(self.lib) for n in fs if os.path.isfile(os.path.join(d, n))}
@@ -109,6 +110,12 @@ def statistics(n):
     F.sql("TRUNCATE files, history, runs, published, farm, scans, programs"); F.go("scan"); F.go("publish", "--replace", "--once"); F.go("publish", "--replace", "--once"); check(n + ": back after the database was lost", F.sql("SELECT count(*), sum(old_bytes) FROM published") == [["2", str(len(F.files[A]) + len(F.files[B]))]], F.sql("SELECT * FROM published") + [F.err])
     with open(F.st + "/published.jsonl", "ab") as f: f.write(b'{"token": "cut off')
     G = F.files[f"a/{SECRET} 9.mp4"] = b"GOOD" + random.randbytes(60_000); p = f"{F.lib}/a/{SECRET} 9.mp4"; open(p, "wb").write(G); os.utime(p, ns=(T0, T0)); F.go("scan"); F.go("work", "--once"); F.go("publish", "--replace", "--once"); F.sql("TRUNCATE published"); F.go("publish", "--replace", "--once"); check(n + ": a cut line does no harm", F.sql("SELECT count(*) FROM published") == [["3"]], F.err)
+
+@case
+def same_name_on_another_machine(n):
+    F = Farm("node", {A: "GOOD", B: "GOOD"}); same = "os.getpid = lambda: 7"   # like a pod that moved
+    for k in ("one", "two"): F.go("work", "--once", "--limit", "1", NODE_NAME=k, EVIL=same)
+    check(n, F.sql("SELECT node FROM programs WHERE kind = 'worker'") == [["two"]] and F.sql("SELECT node FROM runs ORDER BY started") == [["one"], ["two"]], F.sql("SELECT * FROM programs"))
 
 @case
 def files_move_and_go(n):
@@ -159,7 +166,7 @@ def two_scans(n):
 def note_lost_after_the_swap(n):
     for i, change in enumerate((dict(token="x"), dict(id="x"), dict(new_bytes=5), dict(old_bytes=None), dict(sha_new=None), dict(target=None), None)):
         F = Farm(f"odd{i}", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]; r = json.load(open(j)); open(j, "w").write(json.dumps({} if change is None else {**r, **change}))
-        c = F.go("publish", "--replace", "--once"); check(f"{n} {change}", c == 4 and os.path.exists(F.st + "/STOP") and F.good_copy(A) and F.sql("SELECT count(*) FROM published") == [["0"]] and not os.path.exists(F.st + "/published.jsonl"), (c, F.state(A), F.err)); c = F.go("resume", fleet.short(A)); check(f"{n} {change}: settled by hand", c == 0 and F.go("publish", "--replace", "--once") == 0 and not F.staged(), (F.staged(), F.err))
+        c = F.go("publish", "--replace", "--once"); check(f"{n} {change}", c == 4 and os.path.exists(F.st + "/STOP") and F.good_copy(A) and F.sql("SELECT count(*) FROM published") == [["0"]] and not os.path.exists(F.st + "/published.jsonl"), (c, F.state(A), F.err)); c = F.go("resume", "--discard", os.path.basename(j)[:-5]); check(f"{n} {change}: settled by hand", c == 0 and F.go("publish", "--replace", "--once") == 0 and not F.staged(), (F.staged(), F.err))
     for i, kind in enumerate(("cut", "missing")):
         F = Farm(f"note{i}", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); os.truncate(f"{F.lib}/{A}", 0); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]
         open(j, "w").write("{") if kind == "cut" else os.unlink(j); c = F.go("publish", "--replace", "--once"); F.go("resume"); d = F.go("publish", "--replace", "--once"); check(f"{n} {kind}", c == d == 4 and F.good_copy(A) and len(F.staged()) == 2 + (kind == "cut"), (c, d, F.staged(), F.err))
@@ -247,7 +254,7 @@ def another_client_exchanges_the_file_while_the_publisher_reads_it(n):
 def nobody_works_on_a_file_that_was_just_touched(n):
     F = Farm("young", {A: "GOOD", B: "GOOD"}); F.go("work", "--once", "--settle", "24"); check(n + ": worker waits", F.state(A)[:2] == ["queued", "0"] and not F.staged() and F.sql("SELECT min(not_before) > now() + interval '23 hours' FROM files") == [["t"]], F.sql("SELECT * FROM files"))
     F.sql("UPDATE files SET not_before = now()"); F.go("work", "--once"); F.go("publish", "--replace", "--once", "--settle", "24"); check(n + ": publisher waits", F.tree()[A][0] == F.files[A] and F.state(A)[0] == F.state(B)[0] == "ready" and len(F.videos()) == 2 and F.sql("SELECT min(not_before) > now() + interval '23 hours' FROM files") == [["t"]], F.sql("SELECT * FROM files"))
-    F.sql("UPDATE files SET not_before = now()"); check(n + ": dry run", F.go("publish", "--settle", "24") == 0 and "0 of 2" in F.out, F.out + F.err); F.go("publish", "--replace", "--once"); check(n + ": then replaced", F.replaced(A) and F.replaced(B), F.err)
+    F.sql("UPDATE files SET not_before = now()"); check(n + ": dry run", F.go("publish", "--settle", "24") == 3 and "0 of 2" in F.out, F.out + F.err); F.go("publish", "--replace", "--once"); check(n + ": then replaced", F.replaced(A) and F.replaced(B), F.err)
 
 @case
 def storage_error_that_went_away(n):
@@ -464,8 +471,32 @@ def storage_error(n):
         c = F.go("publish", "--replace", "--once", EVIL=evil); t = [b for b, _ in F.tree().values()]; check(f"{n} {i}: stops at once, original still there", c == 4 and F.files[r] in t and F.files["z/2.mp4"] in t, (c, F.err)); c = F.go("publish", "--replace", "--once"); check(f"{n} {i}: stays stopped", c == 4 and F.files[r] in [b for b, _ in F.tree().values()], (c, F.err)); F.go("resume"); c = F.go("publish", "--replace", "--once"); check(f"{n} {i}: goes on when told to", c == 0 and F.replaced(r) and F.replaced("z/2.mp4") and not F.staged(), (c, F.err))
 
 @case
-def dry_run_and_limit_count_interrupted_swaps(n):
-    F = Farm("count", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="ready"); F.go("publish"); check(n + ": dry run", re.search("1 interrupted", F.out), F.out); F.go("publish", "--replace", "--limit", "1"); check(n + ": limit", sorted(s for s, in F.sql("SELECT state FROM files")) == ["done", "ready"], F.sql("SELECT * FROM files"))
+def dry_run(n):
+    F = Farm("dry", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); i, j = F.results(); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="ready"); c = F.go("publish"); check(n + ": counts an interrupted swap", c == 0 and "1 interrupted" in F.out, (c, F.out))
+    F = Farm("dry2", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); i, j = F.results(); os.unlink(f"{F.st}/files/{i}"); c = F.go("publish"); check(n + ": one is not all right", c == 3 and "1 of 2" in F.out, (c, F.out)); c = F.go("publish", "--only", j); check(n + ": looks only at what the publisher would take", c == 0 and "1 of 1" in F.out, (c, F.out))
+    c = F.go("publish", "--only", j, "0" * 16 + "-" + "0" * 16); check(n + ": an approved one is missing", c == 3 and "1 of 2" in F.out, (c, F.out)); open(F.st + "/STOP", "w").write("x"); c = F.go("publish", "--only", j); check(n + ": stopped", c == 3, (c, F.out)); os.unlink(F.st + "/STOP")
+    F.sql(f"UPDATE files SET not_before = now() + interval '1 hour' WHERE id = '{j[:16]}'"); c = F.go("publish", "--only", j); check(n + ": has to wait", c == 3 and "0 of 1" in F.out, (c, F.out)); F.sql("UPDATE files SET not_before = now()"); open(f"{F.st}/files/{j}.swap", "w").close(); c = F.go("publish", "--only", j); check(n + ": an interrupted one is not looked at yet", c == 3 and "1 interrupted" in F.out and "0 of 1" in F.out, (c, F.out))
+
+@case
+def only_what_was_approved(n):
+    F = Farm("only", {f"a/{i}.mp4": "GOOD" for i in range(6)}); F.go("work", "--once"); R = F.results(); done = lambda: sorted(f"{i}-{t}" for i, t in F.sql("SELECT id, token FROM published"))
+    for bad_ in ([], ["x"], [R[0][:16]]): check(f"{n}: {bad_} is not an approval", F.go("publish", "--replace", "--once", "--only", *bad_) == 2 and not done(), F.err)
+    F.go("publish", "--replace", "--once", "--only", R[0][:17] + R[1][17:]); check(n + ": another try of the same video", not done(), done())
+    for k in range(3):   # like a pod that is started again and again
+        p = F.start("publish", "--replace", "--only", R[1], R[4]); end = time.time() + 20
+        while len(done()) < 2 and time.time() < end: time.sleep(.1)
+        time.sleep(1.5); check(f"{n}: start {k}, waits for more", p.poll() is None and done() == sorted((R[1], R[4])), done()); os.killpg(p.pid, signal.SIGKILL); p.wait()
+    check(n + ": the others are still there", len(F.sql("SELECT 1 FROM files WHERE state = 'ready'")) == 4 and len(F.videos()) == 4, F.staged())
+    F.go("publish", "--replace", "--once", "--only", R[0], AV1_REENCODE_CRASH_AT="fleet-marked"); c = F.go("publish", "--replace", "--once", "--only", R[2]); check(n + ": an interrupted one is taken back, not started", c == 0 and done() == sorted((R[1], R[4], R[2])) and not [x for x in F.staged() if x.endswith(".swap")], (c, done(), F.staged(), F.err))
+
+@case
+def every_spelling_of_the_ending(n):
+    N = ["a/1.m4v", "a/2.M4V", "a/3.MP4", "a/4.MKV", "a/5.mkv", "a/6.AVI"]; F = Farm("ending", dict.fromkeys(N, "GOOD")); F.go("work", "--once"); T = [json.load(open(f"{F.st}/files/{x}"))["target"] for x in F.staged() if x.endswith(".json")]; check(n + ": the note names the container", sorted(T) == ["mkv"] * 2 + ["mp4"] * 4, T)
+    F.go("publish", "--replace", "--once"); t = F.tree(); want = {x.replace(".AVI", ".mp4"): (new_of(b), T0) for x, b in F.files.items()}; check(n, t == want and not F.staged(), (sorted(t), F.sql("SELECT state, reason FROM files"), F.err))
+    F = Farm("ending2", dict.fromkeys(N[:4], "GOOD")); F.go("work", "--once")
+    for x in N[:4]:   # up to 0.8.0 it was the ending of the file
+        i = fleet.short(x); f = next(f"{F.st}/files/{y}" for y in F.staged() if y.startswith(i) and y.endswith(".json")); r = json.load(open(f)); r["target"] = x.split(".")[1]; open(f, "w").write(json.dumps(r))
+    c = F.go("publish"); check(n + ": older notes, dry run", c == 0 and "4 of 4" in F.out, (c, F.out)); F.go("publish", "--replace", "--once"); check(n + ": older notes", F.tree() == {x: (new_of(b), T0) for x, b in F.files.items()}, (F.sql("SELECT state, reason FROM files"), F.err))
 
 @case
 def result_always_gets_lost(n):
@@ -488,7 +519,31 @@ def result_below_the_rules(n):
 @case
 def somebody_accepts_a_file(n):
     F = Farm("accept", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); hit = [r for r in (A, B) if F.replaced(r)][0]; p = f"{F.lib}/{M.final_name(hit, 'mp4')}"; open(p, "wb").write(b"mine"); F.go("publish", "--replace", "--once"); F.go("resume"); c = F.go("publish", "--replace", "--once"); check(n + ": still not clear", c == 4 and F.good_copy(hit), F.err)
-    i = F.sql("SELECT id FROM files WHERE state = 'attention'")[0][0]; F.go("resume", i); c = F.go("publish", "--replace", "--once"); check(n, c == 0 and open(p, "rb").read() == b"mine" and not F.staged() and sorted(s for s, in F.sql("SELECT state FROM files")) == ["done", "skipped"], (c, F.err, F.staged()))
+    i = next(f"{i}-{t}" for i, t in F.sql("SELECT id, token FROM files WHERE state = 'attention'")); check(n + ": it says which one", i in open(F.st + "/STOP").read(), F.err)
+    F.go("resume"); c = F.go("resume", "--discard", i); check(n + ": only while the publisher has stopped", c == 2 and F.good_copy(hit), (c, F.err)); F.go("publish", "--replace", "--once")
+    for x in (i[:16], i[:17] + "0" * 16, "0" * 16 + i[16:]): c = F.go("resume", "--discard", x); check(f"{n}: {x} is unknown", c == 2 and os.path.exists(F.st + "/STOP") and F.good_copy(hit), (c, F.err))
+    os.rename(p, F.d + "/away"); c = F.go("resume", "--discard", i); check(n + ": the staged copy may be the last one", c == 2 and os.path.exists(F.st + "/STOP") and F.good_copy(hit), (c, F.err)); open(p, "w").close(); c = F.go("resume", "--discard", i); check(n + ": an empty file is no copy", c == 2 and F.good_copy(hit), (c, F.err)); os.rename(F.d + "/away", p)
+    c = F.go("resume", "--discard", i); check(n + ": resumed", c == 0 and not os.path.exists(F.st + "/STOP"), (c, F.err)); c = F.go("publish", "--replace", "--once"); check(n, c == 0 and open(p, "rb").read() == b"mine" and not F.staged() and sorted(s for s, in F.sql("SELECT state FROM files")) == ["done", "skipped"], (c, F.err, F.staged()))
+
+@case
+def person_puts_the_staged_copy_back(n):
+    F = Farm("back", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); p = f"{F.lib}/{A}"; os.unlink(p); c = F.go("publish", "--replace", "--once"); check(n + ": stops", c == 4 and F.good_copy(A), (c, F.err))
+    shutil.copy(f"{F.st}/files/{F.videos()[0]}", p); os.utime(p, ns=(T0, T0)); F.go("resume"); c = F.go("publish", "--replace", "--once"); check(n, c == 0 and F.replaced(A) and F.state(A)[0] == "done" and not F.staged(), (c, F.err, F.staged()))
+
+@case
+def discard_without_a_note(n):
+    gone = "old = swap.sha256\ndef sha256(p, **k):\n    h = old(p, **k)\n    if p.startswith(os.environ['LIB']): os.unlink(p)\n    return h\nswap.sha256 = sha256"
+    waits = "old = fleet.in_library\ndef has(*a):\n    x = old(*a)\n    os.unlink(x[0])\n    return x\nfleet.in_library = has"
+    for i, (put, want) in enumerate((("other", 2), ("same", 0), ("deleted meanwhile", 2), ("deleted while the database is busy", 2))):   # beside a .wmv that was replaced there may be an .mkv that has nothing to do with it
+        F = Farm(f"nonote{i}", {B: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-swapped"); r = F.sql("SELECT id || '-' || token FROM files")[0][0]; new = f"{F.lib}/{B[:-3]}"; open(f"{F.st}/files/{r}.json", "w").write("{"); c = F.go("publish", "--replace", "--once")
+        if put == "other": os.unlink(new + "mp4"); open(new + "mkv", "wb").write(b"another video")
+        was = F.sql("SELECT state, token FROM files"); d = F.go("resume", "--discard", r, LIB=F.lib, **({"EVIL": waits if "busy" in put else gone} if put.startswith("deleted") else {})); check(f"{n}: {put}", c == 4 and d == want and (F.sql("SELECT state, token FROM files") == was) == bool(want) and F.good_copy(B) == bool(want) and os.path.exists(F.st + "/STOP") == bool(want), (c, d, F.err))
+
+@case
+def resume_is_careful(n):
+    F = Farm("careful", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once", AV1_REENCODE_CRASH_AT="fleet-marked"); r = F.sql("SELECT id || '-' || token FROM files")[0][0]; open(F.st + "/STOP", "w").write("x")
+    with open(F.st + "/publisher.lock", "a") as f: fcntl.flock(f, fcntl.LOCK_EX); c, d = F.go("resume"), F.go("resume", "--discard", r)
+    check(n + ": not while a publisher runs", c == d == 5 and os.path.exists(F.st + "/STOP") and F.good_copy(A), (c, d, F.err)); F.sql(f"UPDATE files SET state = 'ready', token = '{'0' * 16}'"); c = F.go("resume", "--discard", r); check(n + ": another try of the same video stays", c == 0 and not F.staged() and F.sql("SELECT state, token FROM files") == [["ready", "0" * 16]], (c, F.err, F.sql("SELECT state, token FROM files")))
 
 AWAY = "import errno\nk = []; job.PAUSE = .05\ndef away(p, code):\n k.append(1); raise OSError(code, 'x', p)\n"
 

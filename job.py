@@ -451,14 +451,14 @@ def verify(src, p, v, a, sub, t, old, out, target, copied, rules, work, log, wat
         need(places or same or loudness(src, i)[0] < -50, "the sound has nothing to compare it by")
         need(far <= .015 and match >= .8, f"the sound does not line up: {far * 1000:.0f} ms, match {match:.2f}")
         need(M.marks(s)[0] == M.marks(na[i])[0], "audio language changed")
+    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
+    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
+        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     fresh = [y for i in range(len(a)) if i not in copied or src.lower().endswith(".ts") for y in ("-map", f"0:a:{i}")]   # copied sound is identical, its flaws included
     fresh += ["-f", "null", "-"] if fresh else []
     crc = f"{work}/check.crc"; watch.step("play", frames)
     r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-noautorotate", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
     need(not r.stderr.strip(), "playback errors: " + r.stderr); new = shown(crc); need(len(new[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
-    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
-    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
-        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     groups = final_pictures(t, frames); pick = sum(groups, [])
     f, psnr = compare(src, out, v, work, old, new, [float(x["format"].get("start_time") or 0) for x in (p, q)], watch, log); dip, dip_at = worst_frame(psnr); watch.step("score")
     M.together(lambda x: M.pictures(x[0], v, pick, f"{work}/{x[1]}", x[0] == out), ((src, "r"), (out, "d")))
