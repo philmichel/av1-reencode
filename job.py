@@ -354,7 +354,7 @@ def compare(src, out, v, work, old, new, starts, watch, log):
     old and new are what shown() says about both files, starts is where they begin."""
     frames = len(old[1])
     if frames >= 300 * PIECES:
-        cuts = [round(frames * k / PIECES / 6) * 6 for k in range(PIECES)] + [frames]; watch.step("compare", frames, pieces=PIECES)
+        cuts = [round(frames * k / PIECES / 6) * 6 for k in range(PIECES)] + [frames]; watch.step("compare", frames + 6 * (PIECES - 1), pieces=PIECES)
         def piece(k):
             a, b = max(0, cuts[k] - 6), cuts[k + 1]   # VMAF also looks at the frame before
             for jump in (True, False) if a else (False,):   # the second time it reads everything before the piece and skips it
@@ -452,7 +452,7 @@ def verify(src, p, v, a, sub, t, old, out, target, copied, rules, work, log, wat
     fresh = [y for i in range(len(a)) if i not in copied or src.lower().endswith(".ts") for y in ("-map", f"0:a:{i}")]   # copied sound is identical, its flaws included
     fresh += ["-f", "null", "-"] if fresh else []
     crc = f"{work}/check.crc"; watch.step("play", frames)
-    r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
+    r = M.run([M.FF + "ffmpeg", "-v", "error", *watch.flags(), "-xerror", "-y", "-noautorotate", "-threads", str(M.LP), "-i", M.u(out), "-map", "0:v:0", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "framecrc", M.u(crc), *fresh], 7200)
     need(not r.stderr.strip(), "playback errors: " + r.stderr); new = shown(crc); need(len(new[1]) == frames, "not every frame can be decoded"); os.unlink(crc)
     saved = 1 - os.path.getsize(out) / os.path.getsize(src)
     if saved < rules.saving:   # nothing is wrong with it, the samples only promised more

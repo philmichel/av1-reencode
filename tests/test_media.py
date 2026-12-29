@@ -200,11 +200,12 @@ def one(kind, name):
         except RuntimeError as e: res, r = "Failed" if "changed by itself" in str(e) else "error", str(e)
         if kind == "good":
             ok = res == "done" and os.stat(r["final"]).st_mtime_ns == 1262304000_123456789 and swap.sha256(r["final"]) == r["sha_new"] and (r["final"] == o or not os.path.exists(o))
+            whole = any("in one piece" in x for x in log); ok = ok and not (whole and name in ("plain.mp4", "rotated.mp4"))
             if ok:
                 c1, m1 = clock(r["final"]), marks(r["final"]); quiet = name in ("silent.mp4", "nothing-to-hear.mp4", "one-tone-only.mp4")
                 dv = max(abs((x - c0[0][0]) - (y - c1[0][0])) for x, y in zip(c0[0], c1[0])); fl = [y - x for x, y in zip(m0[0], m1[0])]; be = [y - x for x, y in zip(m0[1], m1[1])]
                 drift = max((abs(x - y) for x, y in zip(fl, be)), default=9); ok = len(c0[0]) == len(c1[0]) and dv < .003 and len(fl) == 2 and (quiet or len(be) == 2 and drift < .003) and abs(c2 - clock_start(r["final"])) < .003 and extras(r["final"]) == x0
-                name += f" ({len(c0[0])}/{len(c1[0])} frames, off by {dv * 1000:.1f} ms, " + ("no sound)" if quiet else f"beep moved {drift * 1000:.1f} ms against flash)")
+                name += f" ({len(c0[0])}/{len(c1[0])} frames, off by {dv * 1000:.1f} ms, " + ("no sound)" if quiet else f"beep moved {drift * 1000:.1f} ms against flash)") + ", compared in one piece" * whole
         else: ok = res == ("Skip" if kind == "skip" else "Failed") and swap.sha256(o) == before and (kind == "sab" or bool(re.search(SKIP[name][1], r)))
         ok = ok and not os.listdir(d + "/w")
         return ok, f"{'ok  ' if ok else 'FAIL'} {kind:5} {name:88} {time.time() - t:4.0f}s {res} {r if isinstance(r, str) else {k: r[k] for k in ('crf', 'score', 'score_low', 'vmaf', 'vmaf_worst_second', 'saved')}}" + ("" if ok else "\n      " + " | ".join(log))

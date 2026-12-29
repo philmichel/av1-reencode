@@ -37,7 +37,7 @@ def one(name):
 with ThreadPoolExecutor(4) as pool: R = dict(zip(KINDS, pool.map(one, KINDS)))
 print({k: x[1:] for k, x in R.items()}); check("all of them are compared in pieces", all(x[1] == job.PIECES for x in R.values())); check("usual files are entered in the middle", not any(R[k][2] for k in ("b-frames.mp4", "open-groups.mkv", "one-key-frame.mp4", "uneven.mkv", "fast.mp4", "plain.avi"))); check("some of them cannot be entered there", any(x[2] for x in R.values()))
 x = R["b-frames.mp4"][0]; real = job.span, job.measure
-def shifted(t, start, a, b, jump): return real[0](t, start, a + (a > 0), b + (a > 0 and b < len(t[1])), jump)   # one frame too late, as many as expected
+def shifted(t, start, a, b, jump): k = int(a > 0 and b < len(t[1])); return real[0](t, start, a + k, b + k, jump)   # the inner pieces are one frame too late, but as long as expected
 def second(t, start, a, b, jump): return (shifted if t is x[5] else real[0])(t, start, a, b, jump)
 def first_try(t, start, a, b, jump): return (shifted if jump else real[0])(t, start, a, b, jump)
 def dead(*a): return real[1](a[0], a[1] + "x", *a[2:]) if "piece2" in a[3] else real[1](*a)
@@ -47,8 +47,8 @@ for what, name, f, k in (("both files one frame too late", "span", shifted, 1), 
     try: whole, r, n, share, said, left = both(x)
     finally: job.span, job.measure = real
     check(f"{what}: the same numbers, pieces: {n}", whole == r and n == k and share == 1 and said, (n, share, said))
-d, src, out, v, old, new, starts = x; fewer = [(t[0], t[1][:1100], t[2][:1100]) for t in (old, new)]; w = job.Watch(); w.folder = d; ok = "no complaint"
-try: job.compare(src, out, v, d, *fewer, starts, w, print)
+d, src, out, v, old, new, starts = x; fewer = [(t[0], t[1][:1240], t[2][:1240]) for t in (old, new)]; w, said = job.Watch(), []; w.folder = d; ok = "no complaint"
+try: job.compare(src, out, v, d, *fewer, starts, w, said.append)
 except M.Failed as e: ok = str(e)
-check("a file with more frames than there should be", ok == "full comparison incomplete", ok)
+check("a file with more frames than there should be", ok == "full comparison incomplete" and any("piece 4" in x for x in said) and any("in one piece" in x for x in said), (ok, said))
 shutil.rmtree(W); print("failed", len(bad)); sys.exit(bool(bad))
