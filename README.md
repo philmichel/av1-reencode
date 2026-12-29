@@ -20,7 +20,7 @@ job.py FILE --work /local/scratch [--keep RESULT]                               
 
 The image `ghcr.io/philmichel/av1-reencode` contains everything, its command is `fleet.py`. Every [release](https://github.com/philmichel/av1-reencode/releases) has its version as a tag. For `job.py` use `--entrypoint python3 IMAGE job.py ...`.
 
-The queue is in Postgres (`PG*` variables). `--work` needs three times the size of the file on a local disk. One worker needs up to 10 GB of memory.
+The queue is in Postgres (`PG*` variables). `--work` needs three times the size of the file on a local disk. One worker needs up to 12 GB of memory.
 
 - A worker takes one file at a time and shows every 10 seconds that it is alive and how far it is. After 15 minutes of silence somebody else gets the file, and a late result of the first worker is not used. After three tries the file is left alone.
 - A checked result goes to the staging folder and is read back there. While that storage does not answer, the worker waits. While it answers with errors, the worker keeps the result on its local disk and tries again for up to a day. Workers stop taking new files while more than 500 GB wait for the publisher.

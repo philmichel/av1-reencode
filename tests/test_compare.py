@@ -47,6 +47,7 @@ for what, name, f, k in (("both files one frame too late", "span", shifted, 1), 
     try: whole, r, n, share, said, left = both(x)
     finally: job.span, job.measure = real
     check(f"{what}: the same numbers, pieces: {n}", whole == r and n == k and share == 1 and said, (n, share, said))
+large = both((*x[:3], dict(x[3], width=7680, height=4320), *x[4:])); check("larger than 4K: in one piece, because of the memory", large[2] == 1 and large[3] == 1 and not large[4], large[2:5])
 d, src, out, v, old, new, starts = x; fewer = [(t[0], t[1][:1240], t[2][:1240]) for t in (old, new)]; w, said = job.Watch(), []; w.folder = d; ok = "no complaint"
 try: job.compare(src, out, v, d, *fewer, starts, w, said.append)
 except M.Failed as e: ok = str(e)

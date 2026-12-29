@@ -353,7 +353,7 @@ def compare(src, out, v, work, old, new, starts, watch, log):
     libvmaf keeps only one core busy, so several pieces at once are much faster. Not every file can be entered in the middle. So the pieces count only if each of their frames has the checksum that it had when the file was decoded from its start.
     old and new are what shown() says about both files, starts is where they begin."""
     frames = len(old[1])
-    if frames >= 300 * PIECES:
+    if frames >= 300 * PIECES and v["width"] * v["height"] <= 4096 * 2160:   # a piece needs 2.6 GB for 4K
         cuts = [round(frames * k / PIECES / 6) * 6 for k in range(PIECES)] + [frames]; watch.step("compare", frames + 6 * (PIECES - 1), pieces=PIECES)
         def piece(k):
             a, b = max(0, cuts[k] - 6), cuts[k + 1]   # VMAF also looks at the frame before
