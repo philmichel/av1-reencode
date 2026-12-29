@@ -91,7 +91,7 @@ jobs:
           }
           layers=$(docker image inspect -f '{{json .RootFS.Layers}}' av1-reencode:tools)
           echo "tools=$layers" >> "$GITHUB_OUTPUT"
-          check pages
+          check pages ':!tests/test_media.py'
           check core ':!web.py' ':!*.html' ':!tests/test_web.py' ':!tests/browser.mjs' ':!tests/test_media.py'
           check videos ':!web.py' ':!*.html' ':!fleet.py' ':!tests/nfs' ':!tests/sim' ':!tests/browser.mjs' ':!tests/test_[!m]*'
 

@@ -362,9 +362,6 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
     def need(ok, why):
         if not ok:
             raise M.Failed(why)
-    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
-    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
-        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     q = M.probe(out); nv, pic, na, ns, other = M.kinds(q)
     need(len(nv) == 1 and not pic and nv[0]["codec_name"] == "av1", "no AV1 track in the result")
     n = nv[0]
@@ -409,6 +406,9 @@ def verify(src, p, v, a, sub, t, tb, pts, out, target, copied, rules, work, log,
         need(places or same or loudness(src, i)[0] < -50, "the sound has nothing to compare it by")
         need(far <= .015 and match >= .8, f"the sound does not line up: {far * 1000:.0f} ms, match {match:.2f}")
         need(M.marks(s)[0] == M.marks(na[i])[0], "audio language changed")
+    saved = 1 - os.path.getsize(out) / os.path.getsize(src)
+    if saved < rules.saving:   # nothing is wrong with it, the samples only promised more
+        raise M.Skip(f"would save too little (the finished file needs {1 - saved:.0%})")
     fresh = [y for i in range(len(a)) if i not in copied or src.lower().endswith(".ts") for y in ("-map", f"0:a:{i}")]   # copied sound is identical, its flaws included
     fresh += ["-f", "null", "-"] if fresh else []
     crc = f"{work}/check.crc"; watch.step("play", frames)
