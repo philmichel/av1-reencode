@@ -12,7 +12,8 @@ BITS, STRIP = 12, 16   # of the frame number inside a clip, and the height of it
 SECONDS = 8            # of one clip
 WIDE = 2560            # larger pictures are played smaller, most computers cannot play two of them in one. The still pictures keep their size
 KEEP = float(os.environ.get("AV1_REENCODE_CACHE", "20")) * 1e9   # of clips and pictures
-JOBS = threading.Semaphore(int(os.environ.get("AV1_REENCODE_PARALLEL", "4")))
+JOBS = threading.Semaphore(int(os.environ.get("AV1_REENCODE_PARALLEL", "3")))
+FEW = ["-threads", "8"]   # every thread holds pictures. With one for each core of a big computer a clip needs more than twice the memory and is not made faster
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -22,7 +23,7 @@ class Missing(Exception):
 
 def ffmpeg(*a, timeout=300):
     with JOBS:
-        M.run([M.FF + "ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, a)], timeout)
+        M.run([M.FF + "ffmpeg", "-v", "error", "-nostdin", "-y", "-filter_complex_threads", "8", *map(str, a)], timeout)
 
 
 class Pair:
@@ -63,7 +64,7 @@ class Pair:
     def inputs(self, k):
         """shift: when the original still starts beside the wanted frame, by how many."""
         (a, early), (b, _) = self.seek(0, min(len(self.times) - 1, max(0, k + self.shift.get(k, 0)))), self.seek(1, k)
-        return [*a, "-i", M.u(self.old), *b, "-i", M.u(self.new)], f"select='gte(t,{early:.6f})'," if early else ""
+        return [*a, *FEW, "-i", M.u(self.old), *b, *FEW, "-i", M.u(self.new)], f"select='gte(t,{early:.6f})'," if early else ""
 
     def both(self, wait, n, tail):
         """Filters that bring both to the same form. Numbers instead of times: frame 5 meets frame 5, whatever the clock of the file says."""
@@ -80,7 +81,7 @@ class Pair:
             sound = ["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", f"{n / self.fps:.3f}"] if self.sound else []
             files, wait = self.inputs(k)
             try:
-                ffmpeg(*files, "-filter_complex", g(wait), "-map", "[v]", "-r", self.rate, "-c:v", "libx264", "-preset", "veryfast", "-crf", "13", "-maxrate", "60M", "-bufsize", "60M", "-g", "12",
+                ffmpeg(*files, "-filter_complex", g(wait), "-map", "[v]", "-r", self.rate, "-c:v", "libx264", "-threads", "12", "-preset", "veryfast", "-crf", "13", "-maxrate", "60M", "-bufsize", "60M", "-g", "12",
                        "-color_range", "pc" if self.full else "tv", "-colorspace", self.matrix, "-color_primaries", self.matrix, "-color_trc", self.matrix, *sound, "-movflags", "+faststart", "-f", "mp4", M.u(out),
                        *(y for s in "xy" for y in ("-map", f"[{s}]", "-fps_mode", "passthrough", "-f", "rawvideo", M.u(f"{out}.{s}"))))
                 a, b = (open(f"{out}.{s}", "rb").read() for s in "xy")
@@ -261,10 +262,10 @@ class Site:
     def scenes(q):
         """Where the final check looked. Older results only have the places, not the scores."""
         if q.get("scenes"):
-            return [dict(at=s[0][0], score=round(sum(x[1] for x in s) / len(s), 1), low=min(s, key=lambda x: x[1])[0]) for s in q["scenes"]]
+            return [dict(at=s[0][0], score=round(sum(x[1] for x in s) / len(s), 1), low=min(s, key=lambda x: x[1])[0], end=s[-1][0]) for s in q["scenes"]]
         if not (q.get("frames") and q.get("duration") and q.get("fps")):
             return []
-        return [dict(at=round(s[0] / q["frames"] * q["duration"], 2), score=None, low=None) for s in job.final_pictures(dict(dur=q["duration"], fps=Fraction(q["fps"])), q["frames"])]
+        return [dict(at=round(s[0] / q["frames"] * q["duration"], 2), score=None, low=None, end=None) for s in job.final_pictures(dict(dur=q["duration"], fps=Fraction(q["fps"])), q["frames"])]
 
     def pair(self, v):
         if not (m := re.fullmatch(r"([0-9a-f]{16})-([0-9a-f]{16})", v)):
@@ -289,6 +290,10 @@ class Site:
         p = self.pair(v); n = min(2 ** BITS - 1, max(1, round(SECONDS * p.fps))); at = min(len(p.times) - 1, max(0, p.at(t) if k is None else k)); k = at // n * n; n = min(n, len(p.times) - k)
         name, r = self.cache.get(f"{v} {k} {n}", ".mp4", lambda out: p.clip(k, n, out))
         return dict(url=f"media/{name}", at=at, first=k, frames=r["frames"], times=[round(x, 3) for x in p.times[k:k + n]], sure=r["sure"], fps=p.fps, total=len(p.times), length=p.times[-1], w=p.w, h=p.h, sar=p.sar, bits=BITS, strip=STRIP, sound=p.sound, block=r["block"])
+
+    def at(self, v, t):
+        """The frame at second t. Only the times of the frames know that, they may lie unevenly."""
+        p = self.pair(v); k = p.at(t); return dict(k=k, t=round(p.times[k], 3))
 
     def still(self, v, k):
         p = self.pair(v)
@@ -383,13 +388,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, S.videos())
         if u.path == "/api/clip":
             return self.answer(200, S.clip(q.get("v", ""), int(q["k"]) if "k" in q else None, float(q.get("t", 0))))
+        if u.path == "/api/at":
+            return self.answer(200, S.at(q.get("v", ""), float(q.get("t", 0))))
         if u.path == "/api/still":
-            return self.file(S.still(q.get("v", ""), int(q.get("k", -1))), "image/png")
+            k = int(q.get("k", -1)); return self.file(S.still(q.get("v", ""), k), "image/png", Frame_Time=f"{S.pair(q['v']).times[k]:.3f}")
         if m := re.fullmatch(r"/media/([0-9a-f]{24}\.mp4)", u.path):
             return self.file(m[1], "video/mp4")
         self.answer(404, dict(error="nothing here"))
 
-    def file(self, name, kind):
+    def file(self, name, kind, **more):
         try:
             f = open(os.path.join(self.site.cache.d, name), "rb")
         except FileNotFoundError:
@@ -407,6 +414,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(b - a + 1)); self.send_header("Accept-Ranges", "bytes"); self.send_header("Cache-Control", "private, max-age=3600"); self.send_header("X-Content-Type-Options", "nosniff")
             if code == 206:
                 self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            for k, v in more.items():
+                self.send_header(k.replace("_", "-"), v)
             self.end_headers()
             if self.command == "HEAD":
                 return
