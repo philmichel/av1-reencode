@@ -25,7 +25,7 @@ Agents: never write to a real library, never use `--replace` outside of tests an
 | `fleet.py` | `scan`, `work`, `publish`, `resume`, `requeue`, `status`. Queue in Postgres, staging folder, statistics |
 | `job.py` | `process()`: the steps for one file, from the skip checks to the staged result. `verify()`: every check of the finished file. `Rules`: the limits. Never touches the library |
 | `media.py` | commands for ffmpeg and ssimulacra2, `eligible()` and `scan()` decide which files are suitable |
-| `web.py`, `overview.html`, `page.html` | the pages: the overview, and comparing finished videos with their originals. Also `/metrics`. Only reads files, writes only the table `verdicts` |
+| `web.py`, `overview.html`, `page.html` | the pages: the overview, and comparing finished videos with their originals. Also `/metrics`. Only reads files, writes only the tables `verdicts` and `paused` |
 | `docs/` | the picture in the README. Invented data only, never a real library |
 | `swap.py` | the only code that changes the library. Called by the publisher |
 | `Dockerfile` | tools, test image, published image |

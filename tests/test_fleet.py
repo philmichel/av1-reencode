@@ -1,7 +1,7 @@
 """Workers and publisher with a real Postgres: every single trouble on its own, then all at once. Encoding is faked. Usage: test_fleet.py DIR [seconds of chaos] [seed]
 ONLY=chaos runs just the last part, ONLY=REGEX just these cases, so that parts can run side by side in different folders.
 Needs psycopg, and AV1_REENCODE_PG with the folder of the Postgres programs. AV1_REENCODE_PGDATA puts the database somewhere else than DIR, when that is on NFS."""
-import hashlib, json, os, random, re, shutil, signal, subprocess, sys, time
+import hashlib, json, os, random, re, shutil, signal, socket, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT)
 import fleet, job, media as M, swap
@@ -25,7 +25,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
-    if "REAL" not in os.environ: job.process = fake
+    if "REAL" not in os.environ: job.process = fake; M.all_played = lambda *a: None   # the videos here are only noise
     exec(os.environ.get("EVIL", ""))   # a test can put trouble into this process
     sys.argv[1:] = sys.argv[2:]; sys.exit(fleet.main())
 
@@ -291,14 +291,35 @@ def another_file_with_the_same_size_and_date(n):
     F = Farm("same", {A: "GOOD"}); F.go("work", "--once"); F.go("publish", "--replace", "--once"); z = os.stat(f"{F.lib}/{A}"); q = F.lib + "/a/else.mp4"; open(q, "wb").write(b"GOOD" + random.randbytes(z.st_size - 4)); os.utime(q, ns=(T0, T0)); os.unlink(f"{F.lib}/{A}"); F.go("scan"); check(n, "1 new" in F.out and "0 renamed" in F.out and F.state("a/else.mp4")[0] == "queued", F.out)
 
 @case
+def paused_workers(n):
+    F = Farm("paused", {A: "GOOD", B: "GOOD", "a/three.mp4": "GOOD"}); count = lambda s: int(F.sql(f"SELECT count(*) FROM files WHERE state = '{s}'")[0][0]); doing = lambda: F.sql("SELECT doing FROM programs ORDER BY seen DESC LIMIT 1")[0][0]; me = socket.gethostname()
+    def until(f, s=40):
+        end = time.time() + s
+        while not (r := f()) and time.time() < end: time.sleep(.1)
+        return r
+    F.sql("INSERT INTO paused VALUES ('somebody else')"); x = F.d + "/w1"; w = F.start("work", "--pause", "1", EVIL=WAIT + f"real = job.process\ndef pr(*q, **k): wait({x!r}); return real(*q, **k)\njob.process = pr"); check(n + ": only the one that is meant", until(lambda: os.path.exists(x)) and count("working") == 1)
+    F.sql("INSERT INTO paused VALUES ('*')"); open(x + ".go", "w").close()   # the video is only finished after this
+    check(n + ": the video is finished, then no other one", until(lambda: doing() == "paused") and (count("ready"), count("working"), count("queued")) == (1, 0, 2), F.sql("SELECT state FROM files")); seen = lambda: float(F.sql("SELECT extract(epoch FROM max(seen)) FROM programs")[0][0]); t = seen(); time.sleep(2.5); check(n + ": still there, says so and waits", w.poll() is None and seen() > t + 1 and doing() == "paused" and count("queued") == 2)
+    w.terminate(); w.wait(20); w = F.start("work", "--pause", "1", SLOW="3"); check(n + ": also after a restart", until(lambda: F.sql("SELECT count(*) FROM programs") == [["2"]]) and until(lambda: doing() == "paused") and not time.sleep(2) and count("queued") == 2)
+    F.sql(f"DELETE FROM paused WHERE worker = '*'; INSERT INTO paused VALUES ('{me}')"); time.sleep(2.5); check(n + ": itself", count("queued") == 2); F.sql(f"DELETE FROM paused WHERE worker = '{me}'"); check(n + ": then it goes on", until(lambda: count("ready") == 3), F.sql("SELECT state FROM files")); w.terminate(); w.wait(20)
+
+@case
 def tables_of_another_version(n):
-    F = Farm("layout", {A: "GOOD"}); F.sql("UPDATE layout SET n = n + 1"); check(n, all(F.go(*q) == 1 and "layout" in F.err for q in (("scan",), ("work", "--once"), ("publish", "--replace", "--once"))), F.err); F.sql("UPDATE layout SET n = 1"); F.sql("DROP TABLE verdicts"); old = F.sql("SELECT * FROM files"); check(n + ": looking does not change them", F.go("publish", "--once") == 0 and F.sql("SELECT n, to_regclass('verdicts') IS NULL FROM layout") == [["1", "t"]], F.err); c = F.go("scan"); check(n + ": the first one is brought up to date", c == 0 and F.sql("SELECT n FROM layout") == [[str(fleet.LAYOUT)]] and F.sql("SELECT count(*) FROM verdicts") == [["0"]] and F.sql("SELECT * FROM files") == old and F.go("work", "--once") == 0 and F.state(A)[0] == "ready", F.err)
+    F = Farm("layout", {A: "GOOD"}); F.sql("UPDATE layout SET n = n + 1"); check(n, all(F.go(*q) == 1 and "layout" in F.err for q in (("scan",), ("work", "--once"), ("publish", "--replace", "--once"))), F.err); F.sql("UPDATE layout SET n = 1"); F.sql("DROP TABLE verdicts, paused"); old = F.sql("SELECT * FROM files"); check(n + ": looking does not change them", F.go("publish", "--once") == 0 and F.sql("SELECT n, to_regclass('verdicts') IS NULL FROM layout") == [["1", "t"]], F.err); c = F.go("scan"); check(n + ": the first one is brought up to date", c == 0 and F.sql("SELECT n FROM layout") == [[str(fleet.LAYOUT)]] and F.sql("SELECT count(*) FROM verdicts") == [["0"]] and F.sql("SELECT * FROM files") == old and F.go("work", "--once") == 0 and F.state(A)[0] == "ready", F.err)
     F.sql("DROP TABLE layout"); check(n + ": from before there were numbers", F.go("scan") == 1 and "layout 0" in F.err, F.err)
 
 @case
 def note_that_does_not_fit(n):
     for i, (c, want) in enumerate(((dict(rules=job.RULES_FROM - 1), "failed"), (dict(preset=6), "failed"), (dict(crf=None), "failed"), (dict(old_bytes=10 ** 12), "queued"), (dict(new_bytes=5), "queued"), (dict(token="x"), "queued"), (dict(id="x"), "queued"))):
         F = Farm(f"unfit{i}", {A: "GOOD"}); F.go("work", "--once"); j = f"{F.st}/files/" + [x for x in F.staged() if x.endswith(".json")][0]; r = dict(json.load(open(j)), **c); open(j, "w").write(json.dumps(r)); e = F.go("publish", "--replace", "--once"); check(f"{n} {c}", e == 0 and F.tree()[A][0] == F.files[A] and F.state(A)[0] == want and F.sql("SELECT count(*) FROM published") == [["0"]], (e, F.state(A), F.err))
+
+@case
+def original_with_a_part_that_is_not_played(n):
+    for i, (what, want) in enumerate((("M.Skip(f'a part of {p} is in the file but not played')", "skipped"), ("subprocess.TimeoutExpired('ffprobe', 1800)", "ready"))):
+        F = Farm(f"leftout{i}", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.sql("UPDATE files SET result = jsonb_set(result, '{rules}', '3')")
+        for j in (f"{F.st}/files/{x}" for x in F.staged() if x.endswith(".json")): r = json.load(open(j)); open(j, "w").write(json.dumps(dict(r, rules=3)))   # made before the workers looked at this
+        c = F.go("publish", "--replace", "--once", EVIL=f"def f(p):\n if str(p) == {F.lib + '/' + A!r}: raise {what}\nM.all_played = f"); s = F.state(A)
+        check(f"{n} {i}", c == 0 and s[0] == want and not F.replaced(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and F.good_copy(A) == (want == "ready"), (c, s, F.staged(), F.err)); check(f"{n} {i}: no name", SECRET not in s[2] + F.err, s)
 
 @case
 def only_the_rights_changed(n):
