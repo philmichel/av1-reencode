@@ -768,7 +768,14 @@ def in_library(F, i, t):
         s = swap.fresh(q); return s is not None and stat.S_ISREG(s.st_mode) and s.st_size > 0
     if there(p) or r and there(M.final_name(p, r["target"])):
         return True
-    return bool(not r and video) and any(there(q) and swap.sha256(q, drop_cache=True) == swap.sha256(video, drop_cache=True) for q in (M.final_name(p, k) for k in ("mp4", "mkv")))   # without the note a file with a similar name may be any other video
+    if r or not video:
+        return False
+    want = swap.sha256(video, drop_cache=True)   # without the note a file with a similar name may be any other video
+    def same(q):
+        with contextlib.suppress(FileNotFoundError):   # it may go away while it is read
+            a = swap.identity(q); return swap.sha256(q, drop_cache=True) == want and swap.identity(q) == a
+        return False
+    return any(there(q) and same(q) for q in (M.final_name(p, k) for k in ("mp4", "mkv")))
 
 
 # ---------------------------------------------------------------- the rest
