@@ -306,6 +306,9 @@ def group(fps):
     return max(1, round(float(fps) * 5))
 
 
+GUESS = re.compile(r"\[mpeg4 @ \w+\] low_delay flag set incorrectly, clearing it|\s*Last message repeated \d+ times")   # an old MPEG-4 video does not say that it has B-frames, and ffmpeg notices at the first one after a jump. No picture is lost
+
+
 def encode(src, v, fps, crf, out, seek=None, frames=None, crc=None, progress=()):
     """AV1 in an IVF file that starts at zero and has the frame times of the original. crc records every decoded frame that was sent to the encoder, with its time on the original's own clock."""
     w = v["width"]; tiles = 2 if w > 2600 else 1 if w > 1300 else 0
@@ -317,7 +320,7 @@ def encode(src, v, fps, crf, out, seek=None, frames=None, crc=None, progress=())
     if crc:
         c += [*one, "-c:v", "rawvideo", "-f", "framecrc", u(crc)]
     r = subprocess.run(c, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", env={**os.environ, "SVT_LOG": "1"})
-    usable("ffmpeg", r.returncode); said = "\n".join(l for l in r.stderr.splitlines() if l.strip() and not l.startswith("Svt["))
+    usable("ffmpeg", r.returncode); said = "\n".join(l for l in r.stderr.splitlines() if l.strip() and not l.startswith("Svt[") and not (seek is not None and GUESS.fullmatch(l)))
     if r.returncode < 0:
         raise RuntimeError(f"killed while encoding ({r.returncode}), probably because the memory was full")
     if r.returncode or said:

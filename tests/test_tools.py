@@ -30,16 +30,21 @@ if __name__ == "__main__":
     open(W + "/noexec/ffmpeg", "w").write("no program")
     for n, text in (("late", "[in#0/mpeg @ 0x1] [warning] New audio stream with index 2 at pos:1 and DTS:20.5s"), ("error", "[h264 @ 0x1] [error] something is broken")):   # ffmpeg has several threads, one can speak in the middle of a line of another
         os.makedirs(f"{W}/{n}"); os.symlink(M.FF + "ffprobe", f"{W}/{n}/ffprobe"); script(n + "/ffmpeg", f"case \"$*\" in *showinfo*) {M.FF}ffmpeg \"$@\" 2>&1 | sed 's|^\\(.* n: *700 .* type:.\\)|\\1 {text}|' >&2; exit;; esac\nexec {M.FF}ffmpeg \"$@\"\n")
+    guess = "[mpeg4 @ 0x1] low_delay flag set incorrectly, clearing it"
+    for n, when, text in (("guess", "*-ss*libsvtav1*", guess + "\\n    Last message repeated 1 times"), ("guess-whole", "*framecrc*libsvtav1*|*libsvtav1*framecrc*", guess), ("guess-more", "*-ss*libsvtav1*", guess + "\\n[mpeg4 @ 0x1] something is broken")):
+        os.makedirs(f"{W}/{n}"); os.symlink(M.FF + "ffprobe", f"{W}/{n}/ffprobe"); script(n + "/ffmpeg", f"case \"$*\" in {when}) printf '{text}\\n' >&2; touch {W}/{n}/used;; esac\nexec {M.FF}ffmpeg \"$@\"\n")
     count = 'n=$(mktemp -u %s/calls.XXXXXX); touch "$n"; c=$(ls %s | grep -c calls)\n' % (W, W)
     # two calls at the same moment can both see 4, so the first one from the third on fails, and only that one
     C = [("no scoring tool", {"AV1_REENCODE_S2": W + "/none"}, "RuntimeError"), ("no ffmpeg at all", {"AV1_REENCODE_FFMPEG": W + "/none/"}, "RuntimeError"),
          ("ffprobe but no ffmpeg", {"AV1_REENCODE_FFMPEG": W + "/half/"}, "RuntimeError"), ("ffmpeg not executable", {"AV1_REENCODE_FFMPEG": W + "/noexec/"}, "RuntimeError"), ("encoder killed", {"AV1_REENCODE_FFMPEG": W + "/kill/"}, "RuntimeError"), ("encoder fails", {"AV1_REENCODE_FFMPEG": W + "/fail/"}, "Failed"),
          ("scoring fails at once", {"AV1_REENCODE_S2": script("s1", "exit 1\n")}, "Failed"), ("one of many scores fails", {"AV1_REENCODE_S2": script("s2", count + f'[ "$c" -ge 3 ] && mkdir {W}/failed 2> /dev/null && exit 1\nexec {M.S2} "$@"\n')}, "Failed"),
          ("scoring killed", {"AV1_REENCODE_S2": script("s3", "kill -9 $$\n")}, "RuntimeError"),
+         ("harmless message in a sample", {"AV1_REENCODE_FFMPEG": W + "/guess/"}, "done"), ("same message in the whole video", {"AV1_REENCODE_FFMPEG": W + "/guess-whole/"}, "Failed encoding: [mpeg4"), ("more than the harmless message", {"AV1_REENCODE_FFMPEG": W + "/guess-more/"}, "Failed encoding: [mpeg4 @ 0x1] something"),
          ("late track in another line", {"AV1_REENCODE_FFMPEG": W + "/late/"}, "Skip a track that starts late"), ("error in another line", {"AV1_REENCODE_FFMPEG": W + "/error/"}, "Skip the original has playback errors")]
     after = "real = {f}\ndef f(p, *q):\n x = real(p, *q); {do}; return x\n{f} = f"   # what a person or the server does while the original is read
     for n, do, want in (("moved", "os.rename(p, os.path.dirname(p) + '/other.mp4')", "Skip the file is gone"), ("deleted", "os.unlink(p)", "Skip the file is gone"), ("stale", "raise OSError(116, 'Stale file handle')", "Skip changed while it was being read")):
         C += [(f"{n} while it is copied", {"EVIL": after.format(f="job.copy_hashed", do=do)}, want), (f"{n} while it is probed", {"EVIL": after.format(f="M.facts", do=do)}, want)]
     with ThreadPoolExecutor(5) as ex:
         R = list(ex.map(one, C))
+    R += [(os.path.exists(f"{W}/{n}/used"), f"the message of {n} was really said") for n in ("guess", "guess-whole", "guess-more")]
     print("\n".join(m for _, m in R)); shutil.rmtree(W); sys.exit(not all(ok for ok, _ in R))
