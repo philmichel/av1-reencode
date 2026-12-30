@@ -80,6 +80,12 @@ def left_out(track, until=20, then=None, video=()):
             for box in (b"elst", b"edts", b"trak", b"moov"): q = b.rindex(box, 0, k + 4) - 4; num(q, num(q) + 12)
         open(o, "wb").write(b)
     return make
+def by_play_time(o, d):
+    """no edit lists, and the sound is played two pictures after its decode time, like the first picture. ffmpeg reads such files but does not write them"""
+    ff(*V(), *H, "-ar", "44100", "-use_editlist", "0", d + "/o.mp4"); b = bytearray(open(d + "/o.mp4", "rb").read()); k = b.rindex(b"stts") - 4; z = b.index(b"stsz", k); assert b.index(b"mdat") < b.index(b"moov") < k
+    b[k:k] = (24).to_bytes(4, "big") + b"ctts" + bytes(7) + b"\1" + b[z + 12:z + 16] + (3528).to_bytes(4, "big")
+    for box in (b"stbl", b"minf", b"mdia", b"trak", b"moov"): q = b.rindex(box, 0, k) - 4; b[q:q + 4] = (int.from_bytes(b[q:q + 4], "big") + 24).to_bytes(4, "big")
+    open(o, "wb").write(b)
 def size(o, d):
     for i, x in enumerate(("640x360", "480x360")): ff(*V(x, d=33)[:4], "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-bf", "0", f"{d}/{i}.h264")
     cat(d + "/j.h264", d + "/0.h264", d + "/1.h264"); ff("-fflags", "+genpts", "-r", "25", "-i", d + "/j.h264", *A(66), "-c:v", "copy", "-c:a", "aac", o)
@@ -125,6 +131,7 @@ def two_subs(o, d):
 def shifted(make):
     return lambda o, d: (make(d + "/z.mkv", d), ff("-i", d + "/z.mkv", "-map", "0", "-c", "copy", "-output_ts_offset", "5", "-avoid_negative_ts", "disabled", o))
 GOOD |= {"two-subs.mkv": two_subs, "all-late.mkv": shifted(two_subs), "chapters-late.mkv": shifted(lambda o, d: ff(*V(), "-i", meta(d + "/m"), *H, "-map", "0", "-map", "1", "-map_chapters", "2", o)),
+ "sound-by-play-time.mp4": by_play_time,
  "pcm.mov": lambda o, d: ff(*V(), *H[:-4], "-c:a", "pcm_s16le", o),
  "subs.mp4": lambda o, d: ff(*V(), "-i", srt(d + "/a.srt"), *H, "-map", "0", "-map", "1", "-map", "2", "-c:s", "mov_text", o)}
 def extras(p):

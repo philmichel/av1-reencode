@@ -210,9 +210,20 @@ def shown(path):
     return tb, times, sums
 
 
+def sound_lag(path, i):
+    """(play time of the first packet of a sound track, seconds since its decode time), or zeros unless that difference is the same for every packet. Usually there is none. Some MP4 files play the whole track a picture or two later, and the start time that ffmpeg reports may ignore it."""
+    r = M.run([M.FF + "ffprobe", "-v", "error", "-select_streams", f"a:{i}", "-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0", M.u(path)], 1800)
+    x = [l.split(",")[:2] for l in r.stdout.split()]
+    if len(x) < 2 or any("N/A" in q or len(q) < 2 for q in x):
+        return 0.0, 0.0
+    lags = [float(t) - float(d) for t, d in x]
+    return (float(x[0][0]), lags[0]) if abs(lags[0]) > .0005 and max(lags) - min(lags) < .0005 else (0.0, 0.0)
+
+
 def mux(src, p, v, a, sub, tb, pts, hold, ivf, out, target):
     """Everything stays on the original's clock (copyts) and is moved to zero in one step, so picture and sound cannot drift apart."""
-    first = pts[0]; base = min([float(first * tb)] + [float(x["start_time"]) for x in a if x.get("start_time")])   # the silent lead-in of AAC lies before the start time and stays hidden
+    lags = [sound_lag(src, i) for i in range(len(a))]
+    first = pts[0]; base = min([float(first * tb)] + [max(float(x["start_time"]), t) if lag else float(x["start_time"]) for x, (t, lag) in zip(a, lags) if x.get("start_time")])   # the silent lead-in of AAC lies before the start time and stays hidden
     c = ["-v", "error", "-y", "-copyts"]
     r = M.rotation(v)
     if r:
@@ -224,6 +235,8 @@ def mux(src, p, v, a, sub, tb, pts, hold, ivf, out, target):
         args += ["-map", f"1:{s['index']}"]
         if s["codec_name"] in allowed:
             args += [f"-c:a:{i}", "copy"]; copied.append(i)
+            if lags[i][1]:   # ffmpeg copies sound by its decode time
+                args += [f"-bsf:a:{i}", f"setts=ts=TS+{lags[i][1]:.6f}/TB"]
         else:
             ch = s["channels"]; hz = int(s["sample_rate"]); rate = hz if hz in (32000, 44100, 48000) else 48000
             br = 96 if ch == 1 else 192 if ch == 2 else 64 * ch
