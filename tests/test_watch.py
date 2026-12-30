@@ -38,16 +38,18 @@ for x, codec in ((avi, ("mpeg4", "-q:v", "3")), (mp4, ("libx264", "-preset", "ve
 x = bytearray(open(mp4, "rb").read()); k = x.rindex(b"elst") + 12; x[k:k + 4] = (int.from_bytes(x[k:k + 4], "big") - 40).to_bytes(4, "big"); open(mp4, "wb").write(x)   # one picture shorter
 def frames(f, *a): return [l.split(",")[-1] for l in subprocess.run([M.FF + "ffmpeg", "-v", "error", *a, "-i", f, "-fps_mode", "passthrough", "-f", "framecrc", "-"], capture_output=True, text=True, check=True).stdout.splitlines() if l[0] != "#"]
 def only_search(src, p, v, t, *a):
-    M.encode = lambda src, v, fps, crf, out, seek, frames: (got.append(seek), open(out, "wb").write(b"small")); M.score_at = lambda *a: 99; got.append(t["packets"])
+    M.encode = lambda src, v, fps, crf, out, seek, frames: (limit.update({seek: frames}), open(out, "wb").write(b"small")); M.score_at = lambda src, o, v, at, pick, work: (got.append((at, pick)), 99)[1]; stored.append(t["packets"])
     try: real[0](src, p, v, t, *a)
     finally: M.encode, M.score_at = real[1:]
     raise M.Skip("enough")
 job.search = only_search
 for x, n in ((avi, 2250), (mp4, 2249)):
-    got = []
+    got, limit, stored = [], {}, []
     try: job.process(x, W + "/w", job.Rules(min_size=0), lambda m: None)
     except M.Skip as e: check("only the search", str(e) == "enough", e)
-    F = frames(x); at = [F.index(frames(x, "-ss", f"{y:.3f}", "-t", "1")[0]) for y in got[5:]]; want = [y[0] // M.group(25) * M.group(25) for y in job.final_pictures(dict(dur=90, fps=25), n)]; check("every final scene starts with its group", got[0] == 2250 and len(set(F)) == len(F) == n and sorted(at) == want and len(want) == 4, (x[-4:], got, at, want, len(set(F)), len(F)))
+    F = frames(x); at = sorted((F.index(frames(x, "-ss", f"{y:.3f}", "-t", "1")[0]), pick, limit[y]) for y, pick in got[4:]); want = job.final_pictures(dict(dur=90, fps=25), n)
+    check("every final scene starts with its group", stored == [2250] and len(set(F)) == len(F) == n and [k for k, *_ in at] == [y[0] // M.group(25) * M.group(25) for y in want] and len(want) == 4, (x[-4:], stored, got, at, want, len(set(F)), len(F)))
+    check("the search looks at the pictures of the final check", [[k + i for i in pick] for k, pick, _ in at] == want and [k + m for k, _, m in at] == [min(y[-1] + 97, n) for y in want], (x[-4:], at, want))
 job.search, w3, why = lambda *a: (40, None), job.Watch(), ""   # a finished video that is not worth it
 try: job.process(video, W + "/w", job.Rules(min_size=0, saving=.9999), lambda m: None, watch=w3)
 except M.Skip as e: why = str(e)

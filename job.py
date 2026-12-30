@@ -198,11 +198,11 @@ def find_crf(trial, rules):
 
 
 def next_crf(missed, rules):
-    """The CRF to try after whole encodes that were not good enough, from [(crf, how far it is from the limits, below zero)]. How much a step brings differs a lot from video to video, so it is measured as soon as there are two."""
-    (crf, m), slope = missed[-1], 1.3
+    """The CRF to try after whole encodes that were not good enough, from [(crf, how far it is from the limits, below zero)]. How much a step brings differs a lot from video to video, so it is measured as soon as there are two, and then the last try gets a little to spare."""
+    (crf, m), slope, spare = missed[-1], 1.3, 0
     if len(missed) > 1:
-        c, n = missed[-2]; slope = min(slope, max(.3, (m - n) / (c - crf)))
-    return max(rules.crf_min, crf - max(1, math.ceil((.3 - m) / slope)))
+        c, n = missed[-2]; slope = min(slope, max(.3, (m - n) / (c - crf))); spare = .3
+    return max(rules.crf_min, crf - max(1, math.ceil((spare - m) / slope)))
 
 
 def shown(path):

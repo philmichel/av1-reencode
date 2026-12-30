@@ -292,7 +292,7 @@ def scan(path, v, sound, total, work, tell=lambda n: None):
             raise Skip(f"interlaced around frame {i}")
     if x and sum(x) > .05 * len(x):
         raise Skip("interlaced in many places")
-    return shown if len(shown) == n_ else []
+    return shown if len(shown) == n_ == len(x) else []   # counted twice, in case a line of the log was cut
 
 
 def picture_filter(v):
