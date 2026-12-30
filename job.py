@@ -135,11 +135,11 @@ def search(src, p, v, t, rules, work, log, watch):
     a, b = t["dur"] * .03, t["dur"] * .97 - 8
     first = [(a + (b - a) * (i + .25) / n, [int(length * x) for x in (.08, .25, .42, .58, .75, .92)], length) for i in range(n)]   # where it starts, pictures to compare, length
 
-    then, final, when = [], final_pictures(t, t["packets"]), t["times"]
-    if len(when) == t["packets"] > final[-1][-1] + max(3, t["packets"] // 1000) + 1:   # otherwise nobody knows exactly which pictures it will be, and only the final check can tell
+    then, when = [], t["times"]; count = len(when); final = final_pictures(t, count)   # the final check counts what is shown too: an MP4 can say that its last picture is not
+    if when and count > final[-1][-1] + max(3, count // 1000) + 1:   # otherwise nobody knows exactly which pictures it will be, and only the final check can tell
         for x in final:   # the encoder works in closed groups. A test encode that starts with a group, and does not end too soon after the last picture, has the same pictures as the whole encode, bit for bit
             k = x[0] // g * g; at = (when[k - 1] + when[k]) / 2 - float(p["format"].get("start_time") or 0)   # seeking there gives picture k first
-            then.append((max(0, at), [i - k for i in x], min(x[-1] + 1 + 96, t["packets"]) - k))
+            then.append((max(0, at), [i - k for i in x], min(x[-1] + 1 + 96, count) - k))
 
     def sample(crf, k, at, pick, frames):
         o = f"{work}/s{k}-{crf}.ivf"
@@ -195,6 +195,14 @@ def find_crf(trial, rules):
     if seen[lo]["ratio"] > 1 - rules.saving:
         raise M.Skip(f"would save too little ({seen[lo]['ratio']:.0%} at crf {lo})")
     return lo, seen[lo]
+
+
+def next_crf(missed, rules):
+    """The CRF to try after whole encodes that were not good enough, from [(crf, how far it is from the limits, below zero)]. How much a step brings differs a lot from video to video, so it is measured as soon as there are two, and then the last try gets a little to spare."""
+    (crf, m), slope, spare = missed[-1], 1.3, 0
+    if len(missed) > 1:
+        c, n = missed[-2]; slope = min(slope, max(.3, (m - n) / (c - crf))); spare = .3
+    return max(rules.crf_min, crf - max(1, math.ceil((spare - m) / slope)))
 
 
 def shown(path):
@@ -556,7 +564,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
         if src.endswith(".mkv") and M.linked_chapters(src):
             raise M.Skip("linked or ordered chapters")
         t["times"] = M.scan(src, v, a, float(p["format"].get("duration") or 0), work, watch.tell)   # AVI and VC-1 only store when a frame is decoded, and it is shown later
-        crf, _ = search(src, p, v, t, rules, work, log, watch)
+        crf, _ = search(src, p, v, t, rules, work, log, watch); missed = []
         for attempt in range(3):
             ivf, crc, out = f"{work}/v.ivf", f"{work}/s.crc", f"{work}/out.{target}"
             watch.step("encode", t["packets"], f"crf {crf}"); M.encode(src, v, t["fps"], crf, ivf, crc=crc, progress=watch.flags())
@@ -572,7 +580,7 @@ def process(path, workdir, rules=None, log=print, keep=None, watch=None):
                 break
             if crf <= rules.crf_min or attempt == 2:
                 raise M.Failed("the finished file scored too low")
-            crf = max(rules.crf_min, crf - max(1, math.ceil(max(rules.score - r["score"], rules.score_min - r["score_low"]) / 1.3)))
+            missed.append((crf, min(r["score"] - rules.score, r["score_low"] - rules.score_min))); crf = next_crf(missed, rules)
             log(f"trying again with crf {crf}")
         if swap.sha256(src, drop_cache=True) != sha or swap.sha256(out, drop_cache=True) != new:
             raise RuntimeError("a local file changed by itself, check this machine's disk and memory")

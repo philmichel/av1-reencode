@@ -29,6 +29,17 @@ for _ in range(N):
     assert job.find_both(one, [], R) == job.find_crf(one, R)
     whole += 1; wrong += not fits(c); smaller += c < R.crf_max and fits(c + 1)
 print(f"both sets of scenes: {whole} videos, {wrong} would score too low in the end, {smaller / whole:.1%} could be a little smaller"); assert whole > N / 2 and not wrong and smaller < whole * .3
+# a whole encode that was not good enough: the second time it is known how much a step brings
+for missed, want in (([(30, -2.02)], 28), ([(30, -2.02), (28, -.9)], 25), ([(26, -1.14)], 25), ([(26, -4), (24, -.5)], 23), ([(30, -2), (29, -2.1)], 21), ([(20, -9)], 18), ([(19, -.01)], 18)): assert job.next_crf(missed, R) == want, (missed, job.next_crf(missed, R))
+tries = {1: 0, 2: 0, 3: 0}
+for _ in range(N):
+    slope, bend, start, crf, missed = random.uniform(.4, 1.6), random.uniform(0, .04), random.uniform(-4.5, -.01), 30, []
+    for k in (1, 2, 3):
+        x = 30 - crf; m = start + slope * x + bend * x * (24 - x) / 2 * .2 + random.gauss(0, .05)
+        if m >= 0: break
+        missed.append((crf, m)); crf = job.next_crf(missed, R)
+    tries[k] += m >= 0
+print(f"after a whole encode that scored too low: {tries}, {1 - sum(tries.values()) / N:.2%} never good enough"); assert sum(tries.values()) > N * .99
 # sound is only moved if every packet is played equally late after its decode time
 run = M.run; at = lambda lag, n=200: [(k * .0232 + lag(k), k * .0232) for k in range(n)]
 for what, x, want in (("all", at(lambda k: .08), .08), ("none", at(lambda k: 0), 0), ("only the first", at(lambda k: .0232 * (k == 0)), 0), ("until the middle", at(lambda k: .04 * (k < 100)), 0), ("all but the last", at(lambda k: .04 * (k < 199)), 0),
