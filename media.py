@@ -234,7 +234,7 @@ def track_end(s, ext, unknown):
 
 
 def scan(path, v, sound, total, work, tell=lambda n: None):
-    """Look at every frame of the original once. Raise Skip for anything that the steps after this would lose, damage or bake in. Return when each frame is shown."""
+    """Look at every frame of the original once. Raise Skip for anything that the steps after this would lose, damage or bake in. Return when each frame is shown, or nothing if one of them has no time."""
     n = "scan-idet.txt"; shown = []
     c = ["nice", "-n", "15", FF + "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "repeat+level+info", "-copyts", "-threads", str(LP), "-i", u(os.path.abspath(path)), "-map", "0:V:0", "-an", "-sn", "-dn",
          "-fps_mode", "passthrough", "-vf", f"showinfo=checksum=0,idet,metadata=mode=print:key=lavfi.idet.single.current_frame:file={n},select=0", "-f", "null", "-"]
@@ -292,7 +292,7 @@ def scan(path, v, sound, total, work, tell=lambda n: None):
             raise Skip(f"interlaced around frame {i}")
     if x and sum(x) > .05 * len(x):
         raise Skip("interlaced in many places")
-    return shown
+    return shown if len(shown) == n_ else []
 
 
 def picture_filter(v):

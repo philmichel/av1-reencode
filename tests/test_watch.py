@@ -32,19 +32,22 @@ check("lowest and highest picture are where it says", all(abs(again(at)[0] - s) 
 check("worst frame is where it says", abs(again(r["frame_worst_at"])[1] - r["frame_worst"]) < 1.5, (r["frame_worst_at"], r["frame_worst"], again(r["frame_worst_at"]))); check("worst second lies inside", 0 <= r["vmaf_worst_at"] < 100, r["vmaf_worst_at"])
 check("position of the worst second", job.worst_second([90] * 40 + [70, 60, 50, 60] + [90] * 60, 4) == (60, 40) and job.worst_second([80, 70], 4) == (75, 0) and job.worst_second([90, 90, 50], 1) == (50, 2))
 two = [re.search(r"average ([\d.]+), worst ([\d.]+)", [m for m in said if x in m][-1]).groups() for x in (f"crf {r['crf']}, final scenes:", "final: ")]; check("the search knows the final score", two[0] == two[1] and r["attempts"] == 1, said)
-# AVI only stores when a frame is decoded, with B-frames that is not when it is shown. The test encodes of the final scenes have to start with a group all the same
-avi, real, got = W + "/old.avi", (job.search, M.encode, M.score_at), []
-subprocess.run([os.environ.get("AV1_REENCODE_CLIPS", M.FF) + "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=90,gblur=sigma=2.5", "-c:v", "mpeg4", "-q:v", "3", "-bf", "2", avi], check=True)
-def frames(*a): return [l.split(",")[-1] for l in subprocess.run([M.FF + "ffmpeg", "-v", "error", *a, "-i", avi, "-fps_mode", "passthrough", "-f", "framecrc", "-"], capture_output=True, text=True, check=True).stdout.splitlines() if l[0] != "#"]
+# AVI only stores when a frame is decoded, with B-frames that is not when it is shown. An MP4 can say that its last picture is not to be shown. The test encodes of the final scenes have to start with a group all the same
+avi, mp4, real = W + "/old.avi", W + "/hidden.mp4", (job.search, M.encode, M.score_at)
+for x, codec in ((avi, ("mpeg4", "-q:v", "3")), (mp4, ("libx264", "-preset", "veryfast"))): subprocess.run([os.environ.get("AV1_REENCODE_CLIPS", M.FF) + "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=90,gblur=sigma=2.5", "-c:v", *codec, "-bf", "2", x], check=True)
+x = bytearray(open(mp4, "rb").read()); k = x.rindex(b"elst") + 12; x[k:k + 4] = (int.from_bytes(x[k:k + 4], "big") - 40).to_bytes(4, "big"); open(mp4, "wb").write(x)   # one picture shorter
+def frames(f, *a): return [l.split(",")[-1] for l in subprocess.run([M.FF + "ffmpeg", "-v", "error", *a, "-i", f, "-fps_mode", "passthrough", "-f", "framecrc", "-"], capture_output=True, text=True, check=True).stdout.splitlines() if l[0] != "#"]
 def only_search(src, p, v, t, *a):
-    M.encode = lambda src, v, fps, crf, out, seek, frames: (got.append(seek), open(out, "wb").write(b"small")); M.score_at = lambda *a: 99
+    M.encode = lambda src, v, fps, crf, out, seek, frames: (got.append(seek), open(out, "wb").write(b"small")); M.score_at = lambda *a: 99; got.append(t["packets"])
     try: real[0](src, p, v, t, *a)
     finally: M.encode, M.score_at = real[1:]
     raise M.Skip("enough")
 job.search = only_search
-try: job.process(avi, W + "/w", job.Rules(min_size=0), lambda m: None)
-except M.Skip as e: check("only the search", str(e) == "enough", e)
-F = frames(); at = [F.index(frames("-ss", f"{x:.3f}", "-t", "1")[0]) for x in got[4:]]; want = [x[0] // M.group(25) * M.group(25) for x in job.final_pictures(dict(dur=90, fps=25), len(F))]; check("every final scene starts with its group", len(set(F)) == len(F) == 2250 and sorted(at) == want and len(want) == 4, (at, want, len(set(F))))
+for x, n in ((avi, 2250), (mp4, 2249)):
+    got = []
+    try: job.process(x, W + "/w", job.Rules(min_size=0), lambda m: None)
+    except M.Skip as e: check("only the search", str(e) == "enough", e)
+    F = frames(x); at = [F.index(frames(x, "-ss", f"{y:.3f}", "-t", "1")[0]) for y in got[5:]]; want = [y[0] // M.group(25) * M.group(25) for y in job.final_pictures(dict(dur=90, fps=25), n)]; check("every final scene starts with its group", got[0] == 2250 and len(set(F)) == len(F) == n and sorted(at) == want and len(want) == 4, (x[-4:], got, at, want, len(set(F)), len(F)))
 job.search, w3, why = lambda *a: (40, None), job.Watch(), ""   # a finished video that is not worth it
 try: job.process(video, W + "/w", job.Rules(min_size=0, saving=.9999), lambda m: None, watch=w3)
 except M.Skip as e: why = str(e)
