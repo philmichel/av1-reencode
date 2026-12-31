@@ -573,7 +573,7 @@ class Publisher:
         if final != path and swap.fresh(final) is not None:
             return None, ("skipped", "a file with the new name already exists")
         try:
-            M.all_played(path)   # the workers only look at this since RULES 4
+            M.all_played(path)   # the workers look at all of this only since RULES 5
         except (M.Skip, M.Failed) as e:
             return None, ("skipped" if isinstance(e, M.Skip) else "failed", job.scrub(str(e), path))
         except (subprocess.TimeoutExpired, RuntimeError):   # trouble with this machine, not with the video

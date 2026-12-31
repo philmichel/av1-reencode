@@ -84,7 +84,7 @@ def longer(o, d, last=None):
     """the file tells players to show the picture twice, or its last picture has minutes that it tells players to leave out. The length it gives stays the same"""
     ff(*V(), *H, "-bf", "0", d + "/v.mp4"); ff("-i", d + "/v.mp4", "-c", "copy", *(["-bsf:v", f"setts=duration=if(eq(N\\,1599)\\,{last}/TB\\,DURATION)"] if last else []), d + "/o.mp4")
     b = bytearray(open(d + "/o.mp4", "rb").read()); k = b.index(b"elst"); num = lambda i, x=None: int.from_bytes(b[i:i + 4], "big") if x is None else b.__setitem__(slice(i, i + 4), x.to_bytes(4, "big")); assert num(k + 8) == 1 and b.index(b"mdat") < k
-    if last: num(k + 12, num(k + 12) * 64 // (64 + last))
+    if last: num(k + 12, round(num(k + 12) * 64 / (63.96 + last)))
     else:
         num(k + 8, 2); b[k + 24:k + 24] = b[k + 12:k + 24]
         for box in (b"elst", b"edts", b"trak", b"moov"): q = b.rindex(box, 0, k + 4) - 4; num(q, num(q) + 12)
@@ -130,6 +130,7 @@ SKIP |= {
  "left-out-then-nothing.mp4": (left_out(1, 20, "nothing"), "part of the sound is .* not played"), "left-out-then-again.mp4": (left_out(1, 32, "again"), "part of the sound is .* not played"),
  "left-out-two-long-ones.mp4": (left_out(0, 60, video=("-vf", "select=lt(t\\,60)+not(mod(n\\,50))", "-fps_mode", "vfr")), "part of the picture is .* not played"), "left-out-other-name.avi": (left_out(0), "part of the picture is .* not played"),
  "played-twice.mp4": (longer, "longer than it says: 64 s announced, 128 s found"), "last-picture-too-long.mp4": (lambda o, d: longer(o, d, 300), "longer than it says: 64 s announced, 364 s found"),
+ "last-picture-just-too-long.mp4": (lambda o, d: longer(o, d, 2.8), "longer than it says: 64 s announced, 67 s found"),
  "colours-change.mp4": (colours, "colours change"), "place.mp4": (lambda o, d: ff(*V(), *H, "-metadata", "location=+48.1000+011.5000/", o), "camera"),
  "p3.mp4": (lambda o, d: ff(*V(), *H, "-vf", "setparams=colorspace=bt709:color_primaries=smpte432:color_trc=bt709", o), "unusual colours"),
  "phone.mov": (lambda o, d: ff(*V(), *H, "-metadata", "com.apple.quicktime.make=Maker", "-metadata", "com.apple.quicktime.model=Phone", "-movflags", "use_metadata_tags", o), "camera"),
@@ -141,7 +142,7 @@ def two_subs(o, d):
 def shifted(make):
     return lambda o, d: (make(d + "/z.mkv", d), ff("-i", d + "/z.mkv", "-map", "0", "-c", "copy", "-output_ts_offset", "5", "-avoid_negative_ts", "disabled", o))
 GOOD |= {"two-subs.mkv": two_subs, "all-late.mkv": shifted(two_subs), "chapters-late.mkv": shifted(lambda o, d: ff(*V(), "-i", meta(d + "/m"), *H, "-map", "0", "-map", "1", "-map_chapters", "2", o)),
- "sound-by-play-time.mp4": by_play_time,
+ "last-picture-hardly-too-long.mp4": lambda o, d: longer(o, d, 2.5), "sound-by-play-time.mp4": by_play_time,
  "pcm.mov": lambda o, d: ff(*V(), *H[:-4], "-c:a", "pcm_s16le", o),
  "subs.mp4": lambda o, d: ff(*V(), "-i", srt(d + "/a.srt"), *H, "-map", "0", "-map", "1", "-map", "2", "-c:s", "mov_text", o)}
 def extras(p):

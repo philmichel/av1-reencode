@@ -74,17 +74,24 @@ def probe(path):
 
 
 def all_played(path, p=None):
-    """MP4 can tell the player to leave out a part of a track. ffmpeg follows that, so no other check would miss the part. But it is in the file, and some players show it."""
+    """MP4 can tell the player to leave out a part of a track, to play it twice, or to stop before a last picture of several minutes is over. ffmpeg follows the first two, players do not agree, and no other check would notice."""
     p = p or probe(path)
     if "mp4" not in p["format"].get("format_name", ""):   # not the extension, some files have a wrong one
         return
-    def look(more):   # how long each stored packet lasts, by track and place in the file
+    def look(more):   # how long each stored packet lasts in all, by track and place in the file
         rows = (l.split(",") for l in run([FF + "ffprobe", "-v", "error", *more, "-show_entries", "packet=stream_index,duration_time,pos,flags", "-of", "csv=p=0", u(path)], 1800).stdout.splitlines())
-        return {(int(x[0]), x[2]): float(x[1]) if x[1] != "N/A" else 0 for x in rows if "D" not in x[3]}
+        t = collections.defaultdict(float)
+        for x in rows:
+            if "D" not in x[3]:
+                t[int(x[0]), x[2]] += float(x[1]) if x[1] != "N/A" else 0
+        return t
     stored, played = together(look, (["-ignore_editlist", "1"], []))
     for s in p["streams"]:
         if s["codec_type"] in ("video", "audio") and sum(t for k, t in stored.items() if k[0] == s["index"] and k not in played) > 1:
             raise Skip(f"a part of the {'picture' if s['codec_type'] == 'video' else 'sound'} is in the file but not played")
+        said, found = float(s.get("duration") or 0), sum(t for k, t in played.items() if k[0] == s["index"])
+        if s["codec_type"] in ("video", "audio") and said and found - said > 2 + .01 * said:   # the opposite of "cut short"
+            raise Skip(f"the {'picture' if s['codec_type'] == 'video' else 'sound'} is longer than it says: {said:.0f} s announced, {found:.0f} s found")
 
 
 def facts(path, p):
@@ -219,10 +226,7 @@ def timing(path, v):
     near = min(known, key=lambda f: abs(float(f) / mean - 1))
     fps = near if abs(float(near) / mean - 1) < .02 else Fraction(mean).limit_denominator(1000)
     last = max(rows, key=lambda x: float(x[0] if x[0] != "N/A" else x[1]) if x[0] != "N/A" or x[1] != "N/A" else -1e9)[2]   # how long the last picture stays
-    hold = float(last) if last not in ("N/A", "") and float(last) > 0 else 1 / mean; over = t[-1] - t[0] + hold - said
-    if said and over > 2 + .01 * said:   # an MP4 can list the same part twice, or give the last picture minutes that no player shows. ffmpeg follows both
-        raise Skip(f"longer than it says: {said:.0f} s announced, {said + over:.0f} s found")
-    return dict(fps=fps, hold=hold, packets=len(rows), times=t, video_bytes=sum(int(x[3]) for x in rows), dur=len(rows) / mean)
+    return dict(fps=fps, hold=float(last) if last not in ("N/A", "") and float(last) > 0 else 1 / mean, packets=len(rows), times=t, video_bytes=sum(int(x[3]) for x in rows), dur=len(rows) / mean)
 
 
 def track_end(s, ext, unknown):
