@@ -587,8 +587,10 @@ class Publisher:
 
     def place(self, f):
         i, t = f["id"], f["token"]; path = self.F.path(i)
-        if not self.db(lambda c: c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s AND state = 'ready' FOR UPDATE", (i, t)).fetchone() and move(c, i, "publishing")):
-            return   # somebody put it back into the queue meanwhile
+        def begin(c):   # the lock first and the rating in a second look, so that one of the two waits for the other. From here on the page takes no answer
+            return c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s AND state = 'ready' FOR UPDATE", (i, t)).fetchone() and not c.execute(f"SELECT 1 FROM files WHERE id = %s AND {BAD}", (i,)).fetchone() and move(c, i, "publishing")
+        if not self.db(begin):
+            return   # somebody put it back into the queue meanwhile, or said no
         swap._step("fleet-publishing")
         try:
             now, other = again(self.look, f)
@@ -600,8 +602,6 @@ class Publisher:
             return
         if other:
             return self.end(f, *other)
-        if self.rows(f"id = %s AND token = %s AND {BAD}", i, t):   # somebody said no while this was going on
-            return self.end(f, "ready")
         save(self.F.staged(i, t) + ".swap", ""); swap._step("fleet-marked")
         r, video = self.F.note(i, t), self.F.video(i, t) or self.F.staged(i, t)
         self.db(lambda c: c.execute("SELECT 1"))   # still connected, so still the only one. Whoever comes later renames the video before anything else, then this one cannot start any more

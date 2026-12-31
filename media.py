@@ -94,22 +94,25 @@ def all_played(path, p=None):
             raise Skip(f"the {'picture' if s['codec_type'] == 'video' else 'sound'} is longer than it says: {said:.0f} s announced, {found:.0f} s found")
 
 
+def boxes(f, at, end):
+    """The parts of an MP4 between two places: kind, start and end of the content. Stops at anything that is none."""
+    while at + 8 <= end:
+        f.seek(at); h = f.read(16); step, first = int.from_bytes(h[:4], "big"), 8
+        if step == 1:
+            step, first = int.from_bytes(h[8:], "big"), 16
+        if step < first or not h[4:8].isalnum():
+            return
+        yield h[4:8], at + first, min(at + step, end); at += step
+
+
 def written_length(path):
-    """Seconds, as the header of an MP4 says. ffprobe works out its own number from the edit lists. None when the file is no MP4 or says nothing."""
-    n = lambda b: int.from_bytes(b, "big")
+    """Seconds, as the header of an MP4 says. ffprobe works out its own number from the edit lists. None when the file is no MP4, says nothing, or comes in fragments, where the header only knows the first one."""
     with open(path, "rb") as f:
-        size, at = os.fstat(f.fileno()).st_size, 0
-        while at + 8 <= size:
-            f.seek(at); h = f.read(16); step, first = n(h[:4]), 8
-            if step == 1:
-                step, first = n(h[8:]), 16
-            if h[4:8] == b"moov":
-                f.seek(at + first); b = f.read(4096); k = b.find(b"mvhd") + 4
-                scale, long = (b[k + 20:k + 24], b[k + 24:k + 32]) if b[k:k + 1] == b"\1" else (b[k + 12:k + 16], b[k + 16:k + 20])
-                return n(long) / n(scale) if k > 3 and n(scale) and set(long) != {255} and n(long) else None
-            if step < 8 or not h[4:8].isalnum():
-                return
-            at += step
+        moov = next((q for k, *q in boxes(f, 0, os.fstat(f.fileno()).st_size) if k == b"moov"), None); inside = {k: a for k, a, _ in boxes(f, *moov)} if moov else {}
+        if b"mvhd" not in inside or b"mvex" in inside:
+            return
+        f.seek(inside[b"mvhd"]); b = f.read(32); scale, long = (b[20:24], b[24:32]) if b[:1] == b"\1" else (b[12:16], b[16:20])
+        return int.from_bytes(long, "big") / int.from_bytes(scale, "big") if any(scale) and any(long) and set(long) != {255} else None
 
 
 def same_length(old, new):

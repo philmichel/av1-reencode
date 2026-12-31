@@ -343,8 +343,8 @@ def rated_not_good(n):
     rate = lambda rel, good: F.sql(f"INSERT INTO verdicts (id, token, good) SELECT id, token, {good} FROM files WHERE id = {q(rel)}"); rate(A, "true"); rate(A, "false"); rate(B, "false"); rate(B, "true"); F.sql(f"INSERT INTO verdicts (id, token, good) VALUES ({q(C)}, 'an older try', false)")
     check(n + ": dry run", F.go("publish") == 0 and "2 of 2" in F.out and "1 are held back" in F.out, F.out + F.err); one = [x for x in F.results() if x[:16] == q(A)[1:-1]]; check(n + ": also when it is on the list", F.go("publish", "--only", *one) == 3 and "1 are held back" in F.out and "not waiting" not in F.out, F.out)
     c = F.go("publish", "--replace", "--once"); check(n, c == 0 and F.state(A)[0] == "ready" and F.good_copy(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and F.replaced(C), (c, F.state(A), F.err)); rate(A, "true"); F.go("publish", "--replace", "--once"); check(n + ": until somebody thinks better of it", F.replaced(A), F.err)
-    F = Farm("rated2", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); c = F.go("publish", "--replace", "--once", EVIL=f"def f(old, new):\n if old == {F.lib + '/' + A!r}: fleet.DB()(lambda c: c.execute(\"INSERT INTO verdicts (id, token, good) SELECT id, token, false FROM files WHERE state = 'publishing'\"))\nM.same_length = f")
-    check(n + ": while it is being looked at", c == 0 and F.state(A)[0] == "ready" and F.good_copy(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and not any(x.endswith(".swap") for x in F.staged()), (c, F.state(A), F.staged(), F.err))
+    F = Farm("rated2", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); c = F.go("publish", "--replace", "--once", EVIL=f"real = fleet.Publisher.place\ndef f(s, q):\n if q['id'] == {q(A)}: fleet.DB()(lambda c: c.execute('INSERT INTO verdicts (id, token, good) VALUES (%s, %s, false)', (q['id'], q['token'])))\n return real(s, q)\nfleet.Publisher.place = f")
+    check(n + ": right after it was chosen", c == 0 and F.state(A)[0] == "ready" and F.good_copy(A) and F.tree()[A][0] == F.files[A] and F.replaced(B), (c, F.state(A), F.staged(), F.err))
 
 @case
 def finished_a_short_time_ago(n):
