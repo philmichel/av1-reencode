@@ -115,6 +115,7 @@ SSIMULACRA2 is known to be too generous in dark scenes. Material with many of th
 - File names are bytes and not always UTF-8. Use `os.fsencode()`, and never list files from a text export.
 - Length hints of old formats lie, especially WMA. Compare decoded sound. Everything has to stay on the clock of the original, otherwise sound in MPG ends up 10 ms off.
 - ffmpeg copies sound by its decode time. Some MP4 files play a whole sound track a picture or two later than that, to match the delay of the first picture, and the copy came out early. `job.sound_lag()` measures it and `mux()` puts it back. If the difference is not the same for every packet, nothing is moved and `verify()` decides.
+- The edit list of an MP4 can name the same part twice, or leave out minutes that the last picture is given. ffmpeg follows both, other players show the video once and stop. The new file was twice as long, with sound in the first half only, and every check agreed because all of them read the original through ffmpeg. Since `RULES` 5 a video that is longer than it says is left alone. `media.all_played()` looks, for the worker and once more for the publisher.
 - Many old files have pixels that are not square, or a rotation flag. Both have to survive.
 - Linux refuses a second name for a write-protected file of another user. Hence the publisher runs as the owner of the files.
 - When an NFS server crashes right after a link, rename or unlink, the client asks again and gets "exists" or "not found" for something that worked. Look at the result, never trust that answer. `unanswered()` in `test_swap.py` loses the answer of every call in turn.
@@ -185,8 +186,7 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 
 ## Known limits
 
-- `--replace` has only run in tests so far. The NFS tests use Ganesha and ext4, not the kernel server and not ZFS.
-- Only made-up videos have gone through `scan`, `work` and `publish` as a whole. Real ones, about 90, went through `job.py`.
+- The NFS tests use Ganesha and ext4, not the kernel server and not ZFS.
 - Quality is measured on samples. Between them only the coarse VMAF and PSNR limits look.
 - Only permission bits and dates are carried over, no owner, ACLs, extended attributes or creation dates.
 - An edit within milliseconds of the swap that keeps size and date can be lost, the video itself cannot.
@@ -196,9 +196,9 @@ $N -e QUEUE=1 -e CHAOS=25 -e RESTART=8 av1-reencode:test tests/nfs/run.sh  # the
 
 ## Next steps
 
-Workers and pages are in use. The publisher is complete and tested, but has not replaced anything yet.
+Workers and pages are in use. The publisher has replaced its first originals.
 
-1. **The publisher**, first on copies on the real storage, then with a few results in `--only`.
+1. **The publisher**, in batches with `--only`, then without.
 
 For a deployment:
 
