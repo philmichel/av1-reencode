@@ -40,6 +40,11 @@ def sql(q): return subprocess.run([PG + "psql", "-qAt", "-c", q], capture_output
 def ask(path, body=None, method=None, **h):
     c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=60); c.request(method or ("POST" if body is not None else "GET"), path, json.dumps(body) if isinstance(body, (dict, list)) else body, {k.replace("_", "-"): v for k, v in h.items()}); r = c.getresponse(); b = r.read(); c.close()
     return r.status, r.headers, json.loads(b) if r.headers.get("Content-Type") == "application/json" and b else b
+def order():
+    V = lambda v, **k: dict(dict(v=v, good=None, score=75, score_low=70, vmaf_worst_second=90, saved=.5, width=1920, height=1080, codec="h264"), **k)
+    L = web.worth([V("plain"), V("avg", score=70), V("second", vmaf_worst_second=60), V("small", saved=.9), V("wmv", codec="wmv3", score=80), V("4k", width=2160, height=3840, score=79), V("sample", score_low=66), V("seen", good=True, score=60, score_low=60), V("bare", score=None, score_low=None, vmaf_worst_second=None, saved=None, width=None, height=None)])
+    check("worth a look: one of each kind, with the reason", [(v["v"], v.get("why")) for v in L[:6]] == list(zip(("avg", "sample", "second", "small", "4k", "wmv"), (w for w, _ in web.WORTH))), L)
+    check("then the rest, a verdict last, nobody twice", L[-1]["v"] == "seen" and "why" not in L[-1] and sorted(v["v"] for v in L) == sorted(("plain", "avg", "second", "small", "wmv", "4k", "sample", "seen", "bare")), L)
 def server():
     lib, st, p = farm({"secret name <b>.mp4": 64}); J = dict(Content_Type="application/json")
     try:
@@ -106,6 +111,7 @@ def one(name):
 if __name__ == "__main__":
     what = sys.argv[2] if len(sys.argv) > 2 else ""
     if what == "serve": print(open(W + "/web.out").read() if farm({"first video.mp4": 70, "second video.mp4": 62})[2].wait() else "")
+    order()
     if what in ("", "server"): server()
     with ThreadPoolExecutor(5) as ex:
         for x in ex.map(one, KINDS if what in ("", "frames") else []): print(x, flush=True)

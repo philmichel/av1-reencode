@@ -152,6 +152,25 @@ class Cache:
                 full -= os.path.getsize(os.path.join(self.d, n)); os.unlink(os.path.join(self.d, n)); self.info.pop(n, None)
 
 
+# what makes a finished video worth a look, the lowest value first
+WORTH = (("lowest average", lambda v: v["score"]), ("weakest sample", lambda v: v["score_low"]), ("worst second", lambda v: v["vmaf_worst_second"]), ("shrunk the most", lambda v: -v["saved"]),
+         ("lowest average in 4K", lambda v: v["score"] if min(v["width"], v["height"]) >= 2000 else None), ("lowest average in an old format", lambda v: v["score"] if v["codec"] != "h264" else None))
+
+
+def worth(videos, rounds=2):
+    """The order of the list: first the leaders of every measure in turn, each with the reason, then the others, the weakest first. The ones with a verdict last."""
+    left, out = sorted(videos, key=lambda v: (v["good"] is not None, v["score_low"] or 0)), []
+    for why, value in WORTH * rounds:
+        known = []
+        for v in left:
+            with contextlib.suppress(TypeError):   # an old note can lack a number
+                if v["good"] is None and (x := value(v)) is not None:
+                    known.append((x, v["v"], v))
+        if known:
+            v = min(known, key=lambda k: k[:2])[2]; left.remove(v); out.append(dict(v, why=why))
+    return out + left
+
+
 class Site:
     def __init__(self, x):
         self.F = fleet.Folder(x.staging, x.library); self.max_staged = x.max_staged * 1e9; self.cache = Cache(x.cache); self.pairs, self.shifts, self.lock = {}, collections.defaultdict(dict), threading.Lock(); self.local = threading.local()
@@ -162,7 +181,7 @@ class Site:
         return self.local.db(fn)
 
     def videos(self):
-        """Everything that is finished and still has its original, without a verdict first, the weakest first."""
+        """Everything that is finished and still has its original."""
         rows = self.db(lambda c: c.execute("""SELECT f.id, f.token, f.result, f.changed, v.good, v.place, v.note, v.at FROM files f
             LEFT JOIN LATERAL (SELECT * FROM verdicts v WHERE v.token = f.token ORDER BY n DESC LIMIT 1) v ON true
             WHERE f.state IN ('ready', 'attention') AND f.here AND f.result IS NOT NULL""").fetchall())
@@ -175,7 +194,7 @@ class Site:
                 continue
             out.append(dict(v=f"{r['id']}-{r['token']}", name=name, finished=r["changed"].timestamp(), good=r["good"], place=r["place"], note=r["note"], scenes=self.scenes(q),
                             **{k: q.get(k) for k in ("old_bytes", "new_bytes", "saved", "score", "score_low", "vmaf", "vmaf_worst_second", "vmaf_worst_at", "frame_worst", "frame_worst_at", "crf", "codec", "width", "height", "fps", "duration", "frames", "node", "version", "attempts")}))
-        return sorted(out, key=lambda x: (x["good"] is not None, x["score_low"] or 0))
+        return worth(out)
 
     def name(self, ident):
         try:

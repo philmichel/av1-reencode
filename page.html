@@ -192,7 +192,7 @@ function show() {
   $("count").textContent = list.length ? "Finished videos" : "Nothing finished yet";
   $("list").replaceChildren(...list.map(v => {
     const b = document.createElement("button"), n = document.createElement("b"), s = document.createElement("span"), l = document.createElement("li"); n.textContent = v.name.split("/").pop(); b.title = v.name;
-    s.textContent = (v.good === null ? "" : v.good ? "✓ good · " : "✗ not good · ") + size(v.old_bytes) + " → " + size(v.new_bytes) + " · " + v.height + "p · weakest sample " + Math.round(v.score_low); s.className = v.good === null ? "" : v.good ? "good" : "bad";
+    s.textContent = (v.good === null ? "" : v.good ? "✓ good · " : "✗ not good · ") + size(v.old_bytes) + " → " + size(v.new_bytes) + " · " + v.height + "p · " + (v.good === null && v.why || "weakest sample " + Math.round(v.score_low)); s.className = v.good === null ? "" : v.good ? "good" : "bad";
     b.append(n, s); b.setAttribute("aria-current", cur === v); b.onclick = () => { b.blur(); choose(v); }; l.append(b); return l;
   }));
 }
