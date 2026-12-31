@@ -46,5 +46,10 @@ if __name__ == "__main__":
         C += [(f"{n} while it is copied", {"EVIL": after.format(f="job.copy_hashed", do=do)}, want), (f"{n} while it is probed", {"EVIL": after.format(f="M.facts", do=do)}, want)]
     with ThreadPoolExecutor(5) as ex:
         R = list(ex.map(one, C))
+    subprocess.run([M.FF + "ffmpeg", "-v", "error", "-stream_loop", "1", "-i", W + "/video.mp4", "-c", "copy", W + "/twice.mp4"], check=True)
+    def length(a, b):
+        try: M.same_length(a, b); return "fine"
+        except M.Failed as e: return str(e)
+    R += [(length(W + "/video.mp4", W + "/video.mp4") == "fine", "a file is as long as itself")] + [(length(f"{W}/{a}.mp4", f"{W}/{b}.mp4").endswith(want), f"length: {want}") for a, b, want in (("video", "twice", "128 s instead of 64 s"), ("twice", "video", "64 s instead of 128 s"))]
     R += [(os.path.exists(f"{W}/{n}/used"), f"the message of {n} was really said") for n in ("guess", "guess-whole", "guess-more", "guess-fails")]
     print("\n".join(m for _, m in R)); shutil.rmtree(W); sys.exit(not all(ok for ok, _ in R))

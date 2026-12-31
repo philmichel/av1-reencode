@@ -94,6 +94,13 @@ def all_played(path, p=None):
             raise Skip(f"the {'picture' if s['codec_type'] == 'video' else 'sound'} is longer than it says: {said:.0f} s announced, {found:.0f} s found")
 
 
+def same_length(old, new):
+    """Every other check reads the original through ffmpeg. This one only believes what is written in it, so that a wrong idea of ffmpeg about the original is noticed."""
+    said, got = (float(probe(p)["format"].get("duration") or 0) for p in (old, new))
+    if said and abs(got - said) > 2 + .01 * said:
+        raise Failed(f"another length than the original: {got:.0f} s instead of {said:.0f} s")
+
+
 def facts(path, p):
     """What a statistic wants to know about the original."""
     v = next((s for s in p["streams"] if s["codec_type"] == "video" and not s["disposition"].get("attached_pic")), {}); a = [s.get("codec_name") for s in p["streams"] if s["codec_type"] == "audio"]
