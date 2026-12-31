@@ -189,10 +189,10 @@ function places(v) {
 function jump(i) { const p = cur.places[i]; if (!p) return; place = i; go({ t: Math.max(0, p.t - 1.5) }, true); }
 function after_this(v) { const i = list.indexOf(v); return [...list.slice(i + 1), ...list.slice(0, i)].find(x => x.good === null); }
 function show() {
-  const open = list.filter(v => v.good === null).length; $("count").textContent = list.length ? open + " of " + list.length + " to look at" : "Nothing finished yet";
+  $("count").textContent = list.length ? "Finished videos" : "Nothing finished yet";
   $("list").replaceChildren(...list.map(v => {
     const b = document.createElement("button"), n = document.createElement("b"), s = document.createElement("span"), l = document.createElement("li"); n.textContent = v.name.split("/").pop(); b.title = v.name;
-    s.textContent = (v.good === null ? "" : v.good ? "✓ good · " : "✗ not good · ") + size(v.old_bytes) + " → " + size(v.new_bytes) + " · " + v.height + "p · weakest sample " + Math.round(v.score_low); s.className = v.good === null ? "" : v.good ? "good" : "bad";
+    s.textContent = (v.good === null ? "" : v.good ? "✓ good · " : "✗ not good · ") + size(v.old_bytes) + " → " + size(v.new_bytes) + " · " + v.height + "p · " + (v.good === null && v.why || "weakest sample " + Math.round(v.score_low)); s.className = v.good === null ? "" : v.good ? "good" : "bad";
     b.append(n, s); b.setAttribute("aria-current", cur === v); b.onclick = () => { b.blur(); choose(v); }; l.append(b); return l;
   }));
 }
@@ -206,7 +206,7 @@ async function verdict(good, note) {
   try {
     await api("api/verdict", { v: v.v, good, blind, note, k: src.k }); v.good = good; if (cur !== v) { show(); return; }
     $("note").classList.remove("on"); $("text").value = "";
-    const n = after_this(v); if (n) choose(n); else { show(); say("Saved. That was the last one."); }
+    const n = after_this(v); if (n) choose(n); else { show(); say("Saved"); }
   } catch (e) { say("Not saved: " + e.message); } finally { saving = false; }
 }
 function ask() { if (!cur || !src || saving) return; if (playing) pause(); $("note").classList.add("on"); $("text").focus(); }
