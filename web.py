@@ -154,7 +154,7 @@ class Cache:
 
 # what makes a finished video worth a look, the lowest value first
 WORTH = (("lowest average", lambda v: v["score"]), ("weakest sample", lambda v: v["score_low"]), ("worst second", lambda v: v["vmaf_worst_second"]), ("shrunk the most", lambda v: -v["saved"]),
-         ("lowest average in 4K", lambda v: v["score"] if min(v["width"], v["height"]) >= 2000 else None), ("lowest average in an old format", lambda v: v["score"] if v["codec"] != "h264" else None))
+         ("lowest average in 4K", lambda v: v["score"] if max(v["width"], v["height"]) >= 3840 else None), ("lowest average in an old format", lambda v: v["score"] if v["codec"] != "h264" else None))
 
 
 def worth(videos, rounds=2):

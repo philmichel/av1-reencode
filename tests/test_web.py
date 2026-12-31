@@ -42,9 +42,9 @@ def ask(path, body=None, method=None, **h):
     return r.status, r.headers, json.loads(b) if r.headers.get("Content-Type") == "application/json" and b else b
 def order():
     V = lambda v, **k: dict(dict(v=v, good=None, score=75, score_low=70, vmaf_worst_second=90, saved=.5, width=1920, height=1080, codec="h264"), **k)
-    L = web.worth([V("plain"), V("avg", score=70), V("second", vmaf_worst_second=60), V("small", saved=.9), V("wmv", codec="wmv3", score=80), V("4k", width=2160, height=3840, score=79), V("sample", score_low=66), V("seen", good=True, score=60, score_low=60), V("bare", score=None, score_low=None, vmaf_worst_second=None, saved=None, width=None, height=None)])
+    L = web.worth([V("plain"), V("avg", score=70), V("second", vmaf_worst_second=60), V("small", saved=.9), V("wmv", codec="wmv3", score=80), V("4k", width=2160, height=3840, score=79), V("sample", score_low=66), V("square", width=2048, height=2048, score=74), V("seen", good=True, score=60, score_low=60), V("bare", score=None, score_low=None, vmaf_worst_second=None, saved=None, width=None, height=None)])
     check("worth a look: one of each kind, with the reason", [(v["v"], v.get("why")) for v in L[:6]] == list(zip(("avg", "sample", "second", "small", "4k", "wmv"), (w for w, _ in web.WORTH))), L)
-    check("then the rest, a verdict last, nobody twice", L[-1]["v"] == "seen" and "why" not in L[-1] and sorted(v["v"] for v in L) == sorted(("plain", "avg", "second", "small", "wmv", "4k", "sample", "seen", "bare")), L)
+    check("then the rest, a verdict last, nobody twice", L[-1]["v"] == "seen" and "why" not in L[-1] and sorted(v["v"] for v in L) == sorted(("plain", "square", "avg", "second", "small", "wmv", "4k", "sample", "seen", "bare")), L)
 def server():
     lib, st, p = farm({"secret name <b>.mp4": 64}); J = dict(Content_Type="application/json")
     try:
