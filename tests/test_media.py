@@ -80,6 +80,15 @@ def left_out(track, until=20, then=None, video=()):
             for box in (b"elst", b"edts", b"trak", b"moov"): q = b.rindex(box, 0, k + 4) - 4; num(q, num(q) + 12)
         open(o, "wb").write(b)
     return make
+def longer(o, d, last=None):
+    """the file tells players to show the picture twice, or its last picture has minutes that it tells players to leave out. The length it gives stays the same"""
+    ff(*V(), *H, "-bf", "0", d + "/v.mp4"); ff("-i", d + "/v.mp4", "-c", "copy", *(["-bsf:v", f"setts=duration=if(eq(N\\,1599)\\,{last}/TB\\,DURATION)"] if last else []), d + "/o.mp4")
+    b = bytearray(open(d + "/o.mp4", "rb").read()); k = b.index(b"elst"); num = lambda i, x=None: int.from_bytes(b[i:i + 4], "big") if x is None else b.__setitem__(slice(i, i + 4), x.to_bytes(4, "big")); assert num(k + 8) == 1 and b.index(b"mdat") < k
+    if last: num(k + 12, num(k + 12) * 64 // (64 + last))
+    else:
+        num(k + 8, 2); b[k + 24:k + 24] = b[k + 12:k + 24]
+        for box in (b"elst", b"edts", b"trak", b"moov"): q = b.rindex(box, 0, k + 4) - 4; num(q, num(q) + 12)
+    open(o, "wb").write(b)
 def by_play_time(o, d):
     """no edit lists, and the sound is played two pictures after its decode time, like the first picture. ffmpeg reads such files but does not write them"""
     ff(*V(), *H, "-ar", "44100", "-use_editlist", "0", d + "/o.mp4"); b = bytearray(open(d + "/o.mp4", "rb").read()); k = b.rindex(b"stts") - 4; z = b.index(b"stsz", k); assert b.index(b"mdat") < b.index(b"moov") < k
@@ -120,6 +129,7 @@ SKIP |= {
  "picture-left-out.mp4": (left_out(0), "part of the picture is .* not played"), "sound-left-out.mp4": (left_out(1), "part of the sound is .* not played"),
  "left-out-then-nothing.mp4": (left_out(1, 20, "nothing"), "part of the sound is .* not played"), "left-out-then-again.mp4": (left_out(1, 32, "again"), "part of the sound is .* not played"),
  "left-out-two-long-ones.mp4": (left_out(0, 60, video=("-vf", "select=lt(t\\,60)+not(mod(n\\,50))", "-fps_mode", "vfr")), "part of the picture is .* not played"), "left-out-other-name.avi": (left_out(0), "part of the picture is .* not played"),
+ "played-twice.mp4": (longer, "longer than it says: 64 s announced, 128 s found"), "last-picture-too-long.mp4": (lambda o, d: longer(o, d, 300), "longer than it says: 64 s announced, 364 s found"),
  "colours-change.mp4": (colours, "colours change"), "place.mp4": (lambda o, d: ff(*V(), *H, "-metadata", "location=+48.1000+011.5000/", o), "camera"),
  "p3.mp4": (lambda o, d: ff(*V(), *H, "-vf", "setparams=colorspace=bt709:color_primaries=smpte432:color_trc=bt709", o), "unusual colours"),
  "phone.mov": (lambda o, d: ff(*V(), *H, "-metadata", "com.apple.quicktime.make=Maker", "-metadata", "com.apple.quicktime.model=Phone", "-movflags", "use_metadata_tags", o), "camera"),

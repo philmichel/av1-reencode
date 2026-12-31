@@ -219,7 +219,10 @@ def timing(path, v):
     near = min(known, key=lambda f: abs(float(f) / mean - 1))
     fps = near if abs(float(near) / mean - 1) < .02 else Fraction(mean).limit_denominator(1000)
     last = max(rows, key=lambda x: float(x[0] if x[0] != "N/A" else x[1]) if x[0] != "N/A" or x[1] != "N/A" else -1e9)[2]   # how long the last picture stays
-    return dict(fps=fps, hold=float(last) if last not in ("N/A", "") and float(last) > 0 else 1 / mean, packets=len(rows), times=t, video_bytes=sum(int(x[3]) for x in rows), dur=len(rows) / mean)
+    hold = float(last) if last not in ("N/A", "") and float(last) > 0 else 1 / mean; over = t[-1] - t[0] + hold - said
+    if said and over > 2 + .01 * said:   # an MP4 can list the same part twice, or give the last picture minutes that no player shows. ffmpeg follows both
+        raise Skip(f"longer than it says: {said:.0f} s announced, {said + over:.0f} s found")
+    return dict(fps=fps, hold=hold, packets=len(rows), times=t, video_bytes=sum(int(x[3]) for x in rows), dur=len(rows) / mean)
 
 
 def track_end(s, ext, unknown):
