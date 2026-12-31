@@ -50,6 +50,8 @@ if __name__ == "__main__":
     def length(a, b):
         try: M.same_length(a, b); return "fine"
         except M.Failed as e: return str(e)
-    R += [(length(W + "/video.mp4", W + "/video.mp4") == "fine", "a file is as long as itself")] + [(length(f"{W}/{a}.mp4", f"{W}/{b}.mp4").endswith(want), f"length: {want}") for a, b, want in (("video", "twice", "128 s instead of 64 s"), ("twice", "video", "64 s instead of 128 s"))]
+    b = bytearray(open(W + "/video.mp4", "rb").read()); k = b.index(b"mvhd") + 4; assert b[k] == 0; b[k + 16:k + 20] = (100 * int.from_bytes(b[k + 12:k + 16], "big")).to_bytes(4, "big"); open(W + "/says100.mp4", "wb").write(b)   # ffprobe still says 64
+    R += [(length(W + "/video.mp4", W + "/video.mp4") == "fine", "a file is as long as itself")] + [(length(f"{W}/{a}.mp4", f"{W}/{b}.mp4").endswith(want), f"length: {want}") for a, b, want in (("video", "twice", "128 s instead of 64 s"), ("twice", "video", "64 s instead of 128 s"), ("says100", "video", "64 s instead of 100 s"))]
+    R += [(M.written_length(W + "/video.mp4") == 64 and M.written_length(W + "/guess/ffmpeg") is None, "the length in the header")]
     R += [(os.path.exists(f"{W}/{n}/used"), f"the message of {n} was really said") for n in ("guess", "guess-whole", "guess-more", "guess-fails")]
     print("\n".join(m for _, m in R)); shutil.rmtree(W); sys.exit(not all(ok for ok, _ in R))

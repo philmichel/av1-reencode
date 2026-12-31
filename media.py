@@ -94,9 +94,27 @@ def all_played(path, p=None):
             raise Skip(f"the {'picture' if s['codec_type'] == 'video' else 'sound'} is longer than it says: {said:.0f} s announced, {found:.0f} s found")
 
 
+def written_length(path):
+    """Seconds, as the header of an MP4 says. ffprobe works out its own number from the edit lists. None when the file is no MP4 or says nothing."""
+    n = lambda b: int.from_bytes(b, "big")
+    with open(path, "rb") as f:
+        size, at = os.fstat(f.fileno()).st_size, 0
+        while at + 8 <= size:
+            f.seek(at); h = f.read(16); step, first = n(h[:4]), 8
+            if step == 1:
+                step, first = n(h[8:]), 16
+            if h[4:8] == b"moov":
+                f.seek(at + first); b = f.read(4096); k = b.find(b"mvhd") + 4
+                scale, long = (b[k + 20:k + 24], b[k + 24:k + 32]) if b[k:k + 1] == b"\1" else (b[k + 12:k + 16], b[k + 16:k + 20])
+                return n(long) / n(scale) if k > 3 and n(scale) and set(long) != {255} and n(long) else None
+            if step < 8 or not h[4:8].isalnum():
+                return
+            at += step
+
+
 def same_length(old, new):
     """Every other check reads the original through ffmpeg. This one only believes what is written in it, so that a wrong idea of ffmpeg about the original is noticed."""
-    said, got = (float(probe(p)["format"].get("duration") or 0) for p in (old, new))
+    said, got = (written_length(p) or float(probe(p)["format"].get("duration") or 0) for p in (old, new))
     if said and abs(got - said) > 2 + .01 * said:
         raise Failed(f"another length than the original: {got:.0f} s instead of {said:.0f} s")
 

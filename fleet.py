@@ -318,6 +318,7 @@ def number(ino):
     return ino & (1 << 63) - 1
 
 
+BAD = "coalesce((SELECT NOT good FROM verdicts v WHERE v.token = files.token ORDER BY n DESC LIMIT 1), false)"   # the last word of a person about this result
 YOUNG = "somebody touched it a short time ago"
 PASSING = ("the file is gone", "the folder is gone", "changed while it was being read")   # reasons that say nothing about the file itself
 BY_NAME = ("VR or 3D", "the new name would be too long", "a file with the new name already exists")
@@ -599,6 +600,8 @@ class Publisher:
             return
         if other:
             return self.end(f, *other)
+        if self.rows(f"id = %s AND token = %s AND {BAD}", i, t):   # somebody said no while this was going on
+            return self.end(f, "ready")
         save(self.F.staged(i, t) + ".swap", ""); swap._step("fleet-marked")
         r, video = self.F.note(i, t), self.F.video(i, t) or self.F.staged(i, t)
         self.db(lambda c: c.execute("SELECT 1"))   # still connected, so still the only one. Whoever comes later renames the video before anything else, then this one cannot start any more
@@ -672,22 +675,22 @@ class Publisher:
         return self.db(lambda c: c.execute(f"SELECT * FROM files WHERE {where}", a).fetchall())
 
     def ready(self, now=False, held=False):
-        """What may be swapped, the oldest first. With --only nothing but these results. now: only the next one. held: instead what has to wait, or was rated not good by a person."""
-        bad = "coalesce((SELECT NOT good FROM verdicts v WHERE v.token = files.token ORDER BY n DESC LIMIT 1), false)" if self.rated else "false"
-        return self.rows(f"state = 'ready' AND (%s::text[] = '{{}}' OR id || '-' || token = ANY(%s)) AND {'NOT' * (not held)} ({bad} OR changed > now() - %s * interval '1 day') {'AND not_before <= now()' * now} ORDER BY changed {'LIMIT 1' * now}", self.x.only, self.x.only, self.x.wait)
+        """What may be swapped, the oldest first. With --only nothing but these results. now: only the next one. held: also what has to wait or was rated not good by a person, with held = true."""
+        why = f"({BAD if self.rated else 'false'} OR coalesce((SELECT ended FROM runs r WHERE r.token = files.token), changed) > now() - %s * interval '1 day')"
+        return self.db(lambda c: c.execute(f"SELECT * FROM (SELECT *, {why} AS held FROM files WHERE state = 'ready' AND (%s::text[] = '{{}}' OR id || '-' || token = ANY(%s))) f WHERE (%s OR NOT held) {'AND not_before <= now()' * now} ORDER BY changed {'LIMIT 1' * now}", (self.x.wait, self.x.only, self.x.only, held)).fetchall())
 
     def run(self):
         x, F = self.x, self.F; farm = F.farm(); self.db(lambda c: setup(c, farm, change=x.replace))
         self.rated = self.db(lambda c: c.execute("SELECT to_regclass('verdicts') IS NOT NULL AS ok").fetchone()["ok"])   # a dry run leaves older tables as they are
         if not x.replace:
-            R, H = self.ready(), self.ready(held=True); bad = 0; open_ = sum(F.marked(*q) for q in F.all()); n = max(len(R), len(set(x.only))); stopped = os.path.exists(F.stop)
+            Q = self.ready(held=True); R, H = ([f for f in Q if f["held"] == k] for k in (False, True)); bad = 0; open_ = sum(F.marked(*q) for q in F.all()); n = max(len(R), len(set(x.only)) - len(H)); stopped = os.path.exists(F.stop)
             for f in R:
                 if F.marked(f["id"], f["token"]):
                     other = ("ready", "an interrupted swap has to be finished first")
                 else:
                     other = again(self.look, f)[1] or f["not_before"].timestamp() > time.time() and ("ready", "a try went wrong a short time ago")
                 bad += bool(other); say(f["id"], f"would become {' '.join(other[:2])}" if other else "would replace")
-            print(f"{open_} interrupted swaps would be finished first\n{len(R) - bad} of {n} could be swapped now, nothing was changed" + (f"\n{len(H)} are held back, rated not good or finished less than {x.wait:g} days ago" if H else "") + (f"\n{n - len(R)} are not waiting to be swapped" if n > len(R) else "") + ("\nThe publisher has stopped, see resume" if stopped else "")); return 3 if stopped or len(R) - bad < n else 0
+            print(f"{open_} interrupted swaps would be finished first\n{len(R) - bad} of {n} could be swapped now, nothing was changed" + (f"\n{len(H)} are held back, rated not good or finished less than {x.wait:g} days ago" if H else "") + (f"\n{n - len(R)} are not waiting to be swapped" if n > len(R) else "") + ("\nThe publisher has stopped, see resume" if stopped else "")); return 3 if stopped or len(R) - bad < n or x.only and H else 0
         with open(os.path.join(F.root, "publisher.lock"), "a") as lock:   # holds as long as this process lives, also without the database
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); ok = self.db(lambda c: c.execute("SELECT pg_try_advisory_lock(%s) AS ok", (LOCK,)).fetchone()["ok"])
@@ -829,6 +832,12 @@ def token_of(s):
     return s
 
 
+def days(s):
+    if not 0 <= float(s) < 1000:   # also refuses nan
+        raise ValueError
+    return float(s)
+
+
 def main():
     A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); S = A.add_subparsers(dest="do", required=True)
     P = {k: S.add_parser(k) for k in ("scan", "work", "publish", "resume", "status", "requeue")}
@@ -843,7 +852,7 @@ def main():
     P["work"].add_argument("--max-staged", type=float, default=500, help="GB of results that may wait for the publisher")
     P["publish"].add_argument("--replace", action="store_true", help="really replace originals, without this it only says what it would do")
     P["publish"].add_argument("--only", type=token_of, nargs="+", default=[], metavar="ID-TOKEN", help="replace nothing but these results")
-    P["publish"].add_argument("--wait", type=float, default=0, metavar="DAYS", help="replace a video only this long after it was finished, so that somebody can still say no")
+    P["publish"].add_argument("--wait", type=days, default=0, metavar="DAYS", help="replace a video only this long after it was finished, so that somebody can still say no")
     P["resume"].add_argument("--discard", type=token_of, metavar="ID-TOKEN", help="the library is fine as it is now, delete the staged copy")
     P["requeue"].add_argument("state"); P["requeue"].add_argument("reason", nargs="?", default="%", help="SQL LIKE pattern"); P["requeue"].add_argument("--old-rules", action="store_true", help="only files that older rules decided about")
     for k in ("scan", "work", "publish"):
