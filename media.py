@@ -94,6 +94,34 @@ def all_played(path, p=None):
             raise Skip(f"the {'picture' if s['codec_type'] == 'video' else 'sound'} is longer than it says: {said:.0f} s announced, {found:.0f} s found")
 
 
+def boxes(f, at, end):
+    """The parts of an MP4 between two places: kind, start and end of the content. Stops at anything that is none."""
+    while at + 8 <= end:
+        f.seek(at); h = f.read(16); step, first = int.from_bytes(h[:4], "big"), 8
+        if step == 1:
+            step, first = int.from_bytes(h[8:], "big"), 16
+        if step < first or not h[4:8].isalnum():
+            return
+        yield h[4:8], at + first, min(at + step, end); at += step
+
+
+def written_length(path):
+    """Seconds, as the header of an MP4 says. ffprobe works out its own number from the edit lists. None when the file is no MP4, says nothing, or comes in fragments, where the header only knows the first one."""
+    with open(path, "rb") as f:
+        moov = next((q for k, *q in boxes(f, 0, os.fstat(f.fileno()).st_size) if k == b"moov"), None); inside = {k: a for k, a, _ in boxes(f, *moov)} if moov else {}
+        if b"mvhd" not in inside or b"mvex" in inside:
+            return
+        f.seek(inside[b"mvhd"]); b = f.read(32); scale, long = (b[20:24], b[24:32]) if b[:1] == b"\1" else (b[12:16], b[16:20])
+        return int.from_bytes(long, "big") / int.from_bytes(scale, "big") if any(scale) and any(long) and set(long) != {255} else None
+
+
+def same_length(old, new):
+    """Every other check reads the original through ffmpeg. This one only believes what is written in it, so that a wrong idea of ffmpeg about the original is noticed."""
+    said, got = (written_length(p) or float(probe(p)["format"].get("duration") or 0) for p in (old, new))
+    if said and abs(got - said) > 2 + .01 * said:
+        raise Failed(f"another length than the original: {got:.0f} s instead of {said:.0f} s")
+
+
 def facts(path, p):
     """What a statistic wants to know about the original."""
     v = next((s for s in p["streams"] if s["codec_type"] == "video" and not s["disposition"].get("attached_pic")), {}); a = [s.get("codec_name") for s in p["streams"] if s["codec_type"] == "audio"]

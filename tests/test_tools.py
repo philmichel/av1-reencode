@@ -46,5 +46,13 @@ if __name__ == "__main__":
         C += [(f"{n} while it is copied", {"EVIL": after.format(f="job.copy_hashed", do=do)}, want), (f"{n} while it is probed", {"EVIL": after.format(f="M.facts", do=do)}, want)]
     with ThreadPoolExecutor(5) as ex:
         R = list(ex.map(one, C))
+    subprocess.run([M.FF + "ffmpeg", "-v", "error", "-stream_loop", "1", "-i", W + "/video.mp4", "-c", "copy", W + "/twice.mp4"], check=True)
+    subprocess.run([M.FF + "ffmpeg", "-v", "error", "-i", W + "/video.mp4", "-c", "copy", "-movflags", "frag_keyframe", W + "/fragments.mp4"], check=True)
+    def length(a, b):
+        try: M.same_length(a, b); return "fine"
+        except M.Failed as e: return str(e)
+    b = bytearray(open(W + "/video.mp4", "rb").read()); k = b.index(b"mvhd") + 4; assert b[k] == 0; b[k + 16:k + 20] = (100 * int.from_bytes(b[k + 12:k + 16], "big")).to_bytes(4, "big"); open(W + "/says100.mp4", "wb").write(b)   # ffprobe still says 64
+    R += [(length(W + "/video.mp4", W + "/video.mp4") == "fine", "a file is as long as itself")] + [(length(f"{W}/{a}.mp4", f"{W}/{b}.mp4").endswith(want), f"length: {want}") for a, b, want in (("video", "twice", "128 s instead of 64 s"), ("twice", "video", "64 s instead of 128 s"), ("says100", "video", "64 s instead of 100 s"))] + [(length(W + "/fragments.mp4", W + "/video.mp4") == "fine", "in fragments")]
+    R += [(M.written_length(W + "/video.mp4") == 64 and M.written_length(W + "/guess/ffmpeg") is None and M.written_length(W + "/fragments.mp4") is None, "the length in the header")]
     R += [(os.path.exists(f"{W}/{n}/used"), f"the message of {n} was really said") for n in ("guess", "guess-whole", "guess-more", "guess-fails")]
     print("\n".join(m for _, m in R)); shutil.rmtree(W); sys.exit(not all(ok for ok, _ in R))

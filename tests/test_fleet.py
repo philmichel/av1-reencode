@@ -25,7 +25,7 @@ def fake(path, work, rules, log, keep=None, watch=None):
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "child":
-    if "REAL" not in os.environ: job.process = fake; M.all_played = lambda *a: None   # the videos here are only noise
+    if "REAL" not in os.environ: job.process = fake; M.all_played = M.same_length = lambda *a: None   # the videos here are only noise
     exec(os.environ.get("EVIL", ""))   # a test can put trouble into this process
     sys.argv[1:] = sys.argv[2:]; sys.exit(fleet.main())
 
@@ -178,7 +178,7 @@ def first_publisher_goes_on_after_the_second_took_over(n):
         F = Farm(f"race{i}", {r: "GOOD"}); F.go("work", "--once"); w, x, new = F.d + "/a", F.d + "/b", f"{F.lib}/{M.final_name(r, 'mp4')}"
         hold = f"real = swap.replace\ndef rp(*q): wait({w!r}); return real(*q)\nswap.replace = rp" if before else f"real = swap._stage\ndef st(*q): real(*q); wait({w!r})\nswap._stage = st"
         a = F.start("publish", "--replace", "--once", EVIL=WAIT + hold); until(w); F.sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database()"); os.rename(F.st + "/publisher.lock", F.st + "/old.lock")
-        b = F.start("publish", "--replace", "--once", EVIL=WAIT + f"real = fleet.Publisher.rows; k = []\ndef rows(s, q, *z):\n if q.startswith(\"state = 'ready'\"): wait({x!r})\n return real(s, q, *z)\nfleet.Publisher.rows = rows"); until(x); open(w + ".go", "w").close(); a.wait(30); hit = open(new, "rb").read() == new_of(F.files[r]) if os.path.exists(new) else False
+        b = F.start("publish", "--replace", "--once", EVIL=WAIT + f"real = fleet.Publisher.ready\ndef rd(*q, **z): wait({x!r}); return real(*q, **z)\nfleet.Publisher.ready = rd"); until(x); open(w + ".go", "w").close(); a.wait(30); hit = open(new, "rb").read() == new_of(F.files[r]) if os.path.exists(new) else False
         if harm and hit: os.truncate(new, 500)
         open(x + ".go", "w").close(); b.wait(30); c = F.go("publish", "--replace", "--once")
         if harm and hit: check(f"{n} {i}: good copy kept", c == 4 and F.good_copy(r), (c, F.state(r), F.staged(), F.err))
@@ -331,6 +331,26 @@ def original_with_a_part_that_is_not_played(n):
         for j in (f"{F.st}/files/{x}" for x in F.staged() if x.endswith(".json")): r = json.load(open(j)); open(j, "w").write(json.dumps(dict(r, rules=3)))   # made before the workers looked at this
         c = F.go("publish", "--replace", "--once", EVIL=f"def f(p):\n if str(p) == {F.lib + '/' + A!r}: raise {what}\nM.all_played = f"); s = F.state(A)
         check(f"{n} {i}", c == 0 and s[0] == want and not F.replaced(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and F.good_copy(A) == (want == "ready"), (c, s, F.staged(), F.err)); check(f"{n} {i}: no name", SECRET not in s[2] + F.err, s)
+
+@case
+def new_file_has_another_length(n):
+    F = Farm("length", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); c = F.go("publish", "--replace", "--once", EVIL=f"def f(old, new):\n if old == {F.lib + '/' + A!r}:\n  assert new.startswith({F.st!r}); raise M.Failed('another length than the original')\nM.same_length = f"); s = F.state(A)
+    check(n, c == 0 and s[0] == "failed" and "another length" in s[2] and F.tree()[A][0] == F.files[A] and F.replaced(B) and not F.videos(), (c, s, F.staged(), F.err))
+
+@case
+def rated_not_good(n):
+    C = "c/third.mp4"; F = Farm("rated", {A: "GOOD", B: "GOOD", C: "GOOD"}); F.go("work", "--once"); q = lambda rel: "'" + hashlib.sha256(os.fsencode(rel)).hexdigest()[:16] + "'"
+    rate = lambda rel, good: F.sql(f"INSERT INTO verdicts (id, token, good) SELECT id, token, {good} FROM files WHERE id = {q(rel)}"); rate(A, "true"); rate(A, "false"); rate(B, "false"); rate(B, "true"); F.sql(f"INSERT INTO verdicts (id, token, good) VALUES ({q(C)}, 'an older try', false)")
+    check(n + ": dry run", F.go("publish") == 0 and "2 of 2" in F.out and "1 are held back" in F.out, F.out + F.err); one = [x for x in F.results() if x[:16] == q(A)[1:-1]]; check(n + ": also when it is on the list", F.go("publish", "--only", *one) == 3 and "1 are held back" in F.out and "not waiting" not in F.out, F.out)
+    c = F.go("publish", "--replace", "--once"); check(n, c == 0 and F.state(A)[0] == "ready" and F.good_copy(A) and F.tree()[A][0] == F.files[A] and F.replaced(B) and F.replaced(C), (c, F.state(A), F.err)); rate(A, "true"); F.go("publish", "--replace", "--once"); check(n + ": until somebody thinks better of it", F.replaced(A), F.err)
+    F = Farm("rated2", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); c = F.go("publish", "--replace", "--once", EVIL=f"real = fleet.Publisher.place\ndef f(s, q):\n if q['id'] == {q(A)}: fleet.DB()(lambda c: c.execute('INSERT INTO verdicts (id, token, good) VALUES (%s, %s, false)', (q['id'], q['token'])))\n return real(s, q)\nfleet.Publisher.place = f")
+    check(n + ": right after it was chosen", c == 0 and F.state(A)[0] == "ready" and F.good_copy(A) and F.tree()[A][0] == F.files[A] and F.replaced(B), (c, F.state(A), F.staged(), F.err))
+
+@case
+def finished_a_short_time_ago(n):
+    F = Farm("fresh", {A: "GOOD", B: "GOOD"}); F.go("work", "--once"); F.sql("UPDATE runs SET ended = now() - interval '47 hours'"); c = F.go("publish", "--replace", "--once", "--wait", "2"); check(n + ": waits", c == 0 and F.tree()[A][0] == F.files[A] and F.tree()[B][0] == F.files[B] and len(F.videos()) == 2 and F.go("publish", "--wait", "2") == 0 and "2 are held back" in F.out, F.out + F.err)
+    F.sql(f"UPDATE runs SET ended = now() - interval '49 hours' WHERE id = '{hashlib.sha256(os.fsencode(A)).hexdigest()[:16]}'"); F.go("publish", "--replace", "--once", "--wait", "2"); check(n + ": then replaced", F.replaced(A) and F.state(B)[0] == "ready" and F.tree()[B][0] == F.files[B], F.err)
+    check(n + ": no nonsense", all(F.go("publish", "--wait", x) == 2 for x in ("-2", "nan", "inf", "x")), F.err)
 
 @case
 def only_the_rights_changed(n):

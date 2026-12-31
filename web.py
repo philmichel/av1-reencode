@@ -269,6 +269,7 @@ class Site:
             return dict(**{k: [(f'{{state="{r["state"]}"}}', r[c]) for r in states] for k, c in (("files", "n"), ("file_bytes", "size"))},
                         runs_total=[(f'{{outcome="{r["outcome"]}"}}', r["n"]) for r in rows("SELECT s AS outcome, count(r.token) AS n FROM unnest(array['ready', 'skipped', 'failed', 'error', 'retry', 'stopped', 'lost']) s LEFT JOIN runs r ON r.outcome = s GROUP BY 1 ORDER BY 1")],
                         workers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'worker' AND seen > now() - interval '5 minutes'"))],
+                        publishers=[("", one("SELECT count(*) AS x FROM programs WHERE kind = 'publisher' AND doing <> 'stopped' AND seen > now() - interval '5 minutes'"))],
                         **{k: [(f'{{worker="{r["worker"].translate(label)}"}}', r[c]) for r in now] for k, c in (("step_started_timestamp_seconds", "since"), ("step_share", "share"))},
                         waiting_bytes=[("", one(f"SELECT coalesce(sum((result->>'new_bytes')::bigint), 0)::bigint AS x FROM files WHERE state IN {fleet.HELD}"))], replaced_files_total=[("", one("SELECT count(*) AS x FROM published"))],
                         saved_bytes_total=[("", one("SELECT coalesce(sum(old_bytes - new_bytes), 0)::bigint AS x FROM published"))], last_scan_timestamp_seconds=[("", one("SELECT coalesce(extract(epoch FROM max(at)), 0)::bigint AS x FROM scans"))])
@@ -330,8 +331,11 @@ class Site:
             raise Missing("a verdict needs a video and an answer")
         k = q.get("k"); p = self.pair(m[0]).times if k is not None else []; place = p[k] if type(k) is int and 0 <= k < len(p) else None; note = str(q.get("note") or "")[:2000] or None
         def put(c):
-            if not c.execute("SELECT 1 FROM files WHERE id = %s AND token = %s", (m[1], m[2])).fetchone():
+            f = c.execute("SELECT state FROM files WHERE id = %s AND token = %s FOR UPDATE", (m[1], m[2])).fetchone()
+            if not f:
                 raise Missing("this video is not there any more")
+            if f["state"] == "publishing":   # an answer now would look as if it still counted
+                raise Missing("the original is being replaced right now")
             c.execute("INSERT INTO verdicts (id, token, good, place, blind, note) VALUES (%s, %s, %s, %s, %s, %s)", (m[1], m[2], q["good"], place, bool(q.get("blind")), note))
         self.db(put)
 

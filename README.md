@@ -10,6 +10,7 @@ fleet.py work    --library /library --staging /staging --work /local/scratch    
 fleet.py publish --library /library --staging /staging                          # say what could be swapped, change nothing
 fleet.py publish --library /library --staging /staging --replace                # exactly one of these
 fleet.py publish --library /library --staging /staging --replace --only ID-TOKEN...    # nothing but these results
+fleet.py publish --library /library --staging /staging --replace --wait 2       # everything, two days after it was finished
 fleet.py resume  --library /library --staging /staging [--discard ID-TOKEN]
 fleet.py requeue STATE [REASON] [--old-rules]                                   # look at skipped, failed or error files again
 fleet.py requeue ready --old-rules                                              # make finished videos again that do not meet the rules any more
@@ -24,7 +25,8 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 
 - A worker takes one file at a time and shows every 10 seconds that it is alive and how far it is. After 15 minutes of silence somebody else gets the file, and a late result of the first worker is not used. After three tries the file is left alone.
 - A checked result goes to the staging folder and is read back there. While that storage does not answer, the worker waits. While it answers with errors, the worker keeps the result on its local disk and tries again for up to a day. Workers stop taking new files while more than 500 GB wait for the publisher.
-- The publisher reads the original and the result once more and compares both, content and size, with what the worker saw. It checks that the note next to the result belongs to it and that the result meets the rules: scores, saving, encoder preset, and rules not older than `RULES_FROM` in `job.py`.
+- The publisher reads the original and the result once more and compares both, content and size, with what the worker saw. It checks that the note next to the result belongs to it and that the result meets the rules: scores, saving, encoder preset, and rules not older than `RULES_FROM` in `job.py`. The new file has to be as long as the original says it is.
+- What a person rated "not good" on the page is not replaced, also not with `--only`. Its result stays in the staging folder. The last rating counts.
 - Right before it goes near the library it puts a mark next to the staged copy. A marked copy is only deleted once the library was seen to hold the original or the checked new file, read back from its final place without anybody touching it meanwhile. This rule never asks the database, so an old or empty database cannot make it throw away the last good copy.
 - When a swap was interrupted and the original is still in place, the staged copy first gets a new name. A publisher that was cut off right before its swap cannot start with it any more. Then the publisher looks at the original once more, because the other one may have finished just before that.
 - The publisher stops when the library holds neither of the two, when the note next to a marked copy is missing or damaged, when the date of a folder cannot be put back, or when the storage reports an error. It keeps the staged copy, writes the reason to `STOP` in the staging folder and does nothing more until somebody ran `resume`. An error that went away at the next try counts too, but the swap is brought to a clean end first, so that no file stays hidden. `resume --discard ID-TOKEN` says that the library is fine as it is now and deletes the staged copy. It refuses that while the library has no such file, because the staged copy may be the last one then: put a copy of it back first.
@@ -35,6 +37,10 @@ The queue is in Postgres (`PG*` variables). `--work` needs three times the size 
 ## The first replacements
 
 `--only` takes the results that may be used, by the names of their videos in the staging folder (`ID-TOKEN`, without the `.1` that an interrupted swap adds). The publisher finishes or takes back what was interrupted, starts with nothing else, and then waits. A result is used once at most and a new try of the same video has another token, so the list means the same after every restart. Without `--replace` it says whether they could be swapped now. That reads every original and result completely, and ends with 3 if one of them cannot be swapped.
+
+## Afterwards
+
+Without `--only` the publisher replaces everything that was finished, the oldest first. `--wait DAYS` holds each result back for that long, so that somebody can still look at it. Choose it so that the results of these days fit into `--max-staged`, otherwise the workers pause. Keep snapshots for longer than you need to notice a mistake: a replaced original is only in there.
 
 ## Running all the time
 
@@ -76,13 +82,14 @@ The start page shows how far it is, what the workers are doing, how much space i
 
 ![The start page, with invented data](docs/overview.png)
 
-`/compare` shows finished videos next to their originals. The list starts with a dozen that are worth a look, each with the reason (lowest average, weakest sample, worst second, shrunk the most, lowest average in 4K or in an old format), then come the others, the weakest first. Both are shown with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. They are numbered on the timeline and listed below it with what was measured there. The timeline can be pulled, a time can be typed in, the whole video can be played from its beginning, and `/compare#VIDEO@12:34` is a link to one moment ("Copy link"). Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. Looking at them is optional: the answers "looks good" and "not good" go into the table `verdicts`, and nothing else happens because of them.
+`/compare` shows finished videos next to their originals. The list starts with a dozen that are worth a look, each with the reason (lowest average, weakest sample, worst second, shrunk the most, lowest average in 4K or in an old format), then come the others, the weakest first. Both are shown with a line to wipe between them, or switching from one to the other in place. It starts at the places with the lowest scores. They are numbered on the timeline and listed below it with what was measured there. The timeline can be pulled, a time can be typed in, the whole video can be played from its beginning, and `/compare#VIDEO@12:34` is a link to one moment ("Copy link"). Paused, it shows the exact frame of both files in full size and without compressing it again, and goes on frame by frame. Looking at them is optional: the answers "looks good" and "not good" go into the table `verdicts`. While the last answer is "not good", the publisher leaves the original alone. A video that was already replaced stays replaced.
 
 `/metrics` has numbers for Prometheus, without any names of videos. `av1_reencode_files` and `av1_reencode_file_bytes` show how far it is. Worth an alert:
 
 | Number | When |
 | --- | --- |
 | `av1_reencode_stopped` | 1: the publisher needs somebody to look, the reason is in `STOP` |
+| `av1_reencode_publishers` | 0 for longer than a big file takes: the publisher does not run or hangs |
 | `av1_reencode_workers` | fewer than there should be: workers that gave a sign of life in the last 5 minutes |
 | `av1_reencode_waiting_bytes` | close to `--max-staged` (500 GB by default): the workers are about to pause until the publisher has caught up |
 | `av1_reencode_staging_free_bytes` | too little space for the next videos |
